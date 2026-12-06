@@ -609,12 +609,60 @@ async function walkJson(
     return Promise.all(value.map((v) => walkJson(np, v, sessionId, acc, keys)));
   }
   if (!isRecord(value)) return value;
-  const entries: [string, unknown][] = [];
+  const entries: MaskedEntry[] = [];
   for (const [k, v] of Object.entries(value)) {
-    const key = keys ? await sanitizeKey(np, k, sessionId, acc) : k;
-    entries.push([key, await walkJson(np, v, sessionId, acc, keys)]);
+    const masked = keys ? await sanitizeKey(np, k, sessionId, acc) : k;
+    entries.push({ key: k, masked, value: await walkJson(np, v, sessionId, acc, keys) });
   }
-  return ownRecord(entries);
+  return ownRecord(distinctKeys(entries));
+}
+
+/** One entry of an object walked by `walkJson`: its key as it came, the key
+ * masked, and its value masked. */
+interface MaskedEntry {
+  readonly key: string;
+  readonly masked: string;
+  readonly value: unknown;
+}
+
+/** The number the first masked key that would take a name already in use
+ * gets (` (2)`), counted up until one is free. */
+const FIRST_DUPLICATE_NUMBER = 2;
+
+/** `masked` told apart as its `n`th use: ` (n)` after it, so it still holds
+ * its placeholder. */
+function numberedKey(masked: string, n: number): string {
+  return `${masked} (${n})`;
+}
+
+/**
+ * The entries of one masked object, each under a key of its own. Two keys
+ * can mask to the same text (two spellings the vault keeps as one value, or
+ * a key masked into a placeholder text another key holds as written), and
+ * an object keeps one entry per key: the later would silently replace the
+ * earlier. A key left as it was keeps its name. A masked key that would take
+ * a name one of the object's keys has as written, or one given already,
+ * gets the first free ` (n)` after it. Each such key still holds the
+ * placeholder it was masked into, and the masked keys stay in the order of
+ * the walk, so a caller that pairs keys by name and then masked ones in
+ * order (the Claude Code mod) finds every key's entry.
+ */
+function distinctKeys(entries: readonly MaskedEntry[]): [string, unknown][] {
+  const taken = new Set(entries.map((entry) => entry.key));
+  return entries.map(({ key, masked, value }) => {
+    if (masked === key) return [key, value];
+    const free = freeKey(masked, taken);
+    taken.add(free);
+    return [free, value];
+  });
+}
+
+/** `masked`, or its first numbered form (`numberedKey`) not in `taken`. */
+function freeKey(masked: string, taken: ReadonlySet<string>): string {
+  if (!taken.has(masked)) return masked;
+  let n = FIRST_DUPLICATE_NUMBER;
+  while (taken.has(numberedKey(masked, n))) n += 1;
+  return numberedKey(masked, n);
 }
 
 /** Sanitize an object key once per walk (see `CaptureAccumulator.keys`). */

@@ -331,6 +331,21 @@ describe('sidecar · status', () => {
     });
   });
 
+  it('counts only live sessions: one past its idle TTL is swept before the count', async () => {
+    const { app, vault, clock } = await setup();
+    await open(app, 's1');
+    const count = async () =>
+      (
+        (await app.inject({ method: 'GET', url: '/v1/sidecar/status', headers: AUTH })).json() as {
+          sessions: number;
+        }
+      ).sessions;
+    expect(await count()).toBe(1);
+    clock.t += TTL_MS + 1;
+    expect(await count()).toBe(0);
+    expect(vault.sessionCount).toBe(0);
+  });
+
   it('reads the actual backend on every status request', async () => {
     const engine = buildMockNullPii();
     const { app } = await setup({}, engine);
@@ -583,6 +598,39 @@ describe('sidecar · sanitize and restore', () => {
     const body = restored.json() as { value: unknown; replacements: number };
     expect(body.value).toEqual(value);
     expect(body.replacements).toBe(2);
+  });
+
+  it('keeps every entry of an object whose keys mask to the same text, each key told apart', async () => {
+    const { app } = await setup();
+    await open(app, 's1');
+    const sanitize = async (value: unknown) =>
+      (
+        (
+          await app.inject({
+            method: 'POST',
+            url: '/v1/sidecar/sessions/s1/sanitize',
+            headers: authFor('s1'),
+            payload: { value },
+          })
+        ).json() as { value: unknown }
+      ).value;
+    const placeholder = (await sanitize('john@acme.io')) as string;
+    // An MCP-like map keyed by emails, one key a placeholder text the tool
+    // wrote itself: masked, the email key would take that key's name.
+    const value = {
+      'john@acme.io': 'owner',
+      [placeholder]: 'echoed',
+      [`${placeholder} (2)`]: 'numbered by the tool',
+      'ada@x.io': 'reader',
+    };
+    const masked = (await sanitize(value)) as Record<string, unknown>;
+    expect(masked).toEqual({
+      [`${placeholder} (3)`]: 'owner',
+      [placeholder]: 'echoed',
+      [`${placeholder} (2)`]: 'numbered by the tool',
+      'ada@x.io': 'reader',
+    });
+    expect(JSON.stringify(masked)).not.toContain('john@acme.io');
   });
 
   it('restores only the named fields of a tool input', async () => {

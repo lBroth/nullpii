@@ -56,6 +56,8 @@ const POLICY_CHANGED = 412;
 /** A shutdown was accepted: until the process ends, new sessions are
  * refused, since one opened now would die with it. */
 const SIDECAR_CLOSING = 503;
+/** A shutdown accepted: the process ends once the answer is sent. */
+const SHUTDOWN_ACCEPTED = 202;
 /** A shutdown refused, for one of `shutdownRefusal`'s reasons. */
 const SHUTDOWN_REFUSED = 409;
 const REFUSAL_REPLIES: Readonly<Record<SessionRefusal, { status: number; error: string }>> = {
@@ -316,7 +318,10 @@ export async function registerSidecarRoutes(
 
     scope.get('/v1/sidecar/status', async () => ({
       status: 'ok',
-      sessions: sessions.size,
+      // Live sessions only: one past its idle TTL has lost its vault, and a
+      // caller deciding whether this sidecar is in use (a newer mod that
+      // would replace it) must not wait for the sweeper to see it gone.
+      sessions: liveSessions(sessions),
       ...opts.runtime(),
       // What this sidecar can do that an older one could not: a caller
       // asks before using it, as an older sidecar has no such route.
@@ -398,7 +403,7 @@ export async function registerSidecarRoutes(
           closing = true;
           setImmediate(shutdown);
         }
-        return reply.code(202).send({ status: 'closing' });
+        return reply.code(SHUTDOWN_ACCEPTED).send({ status: 'closing' });
       });
     }
 
@@ -492,6 +497,13 @@ export async function registerSidecarRoutes(
       },
     );
   });
+}
+
+/** How many sessions are open, once those past their idle TTL are swept:
+ * a session that ended by its TTL is not counted as open. */
+function liveSessions(sessions: Pick<SidecarSessions, 'size' | 'sweep'>): number {
+  sessions.sweep();
+  return sessions.size;
 }
 
 /** Why this sidecar may not stop now, or undefined when it may. Each

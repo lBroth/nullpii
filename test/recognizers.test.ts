@@ -547,10 +547,18 @@ describe('runRecognizers', () => {
       for (const url of [
         'https://host.example/p?email=a@b.example',
         'https://host.example:8080?email=a@b.example',
-        'https://host.example:8443#frag@x.example',
         'https://user@host.example?x=y:z@w.example',
       ]) {
         expect(run(url), url).toEqual([]);
+      }
+      // Digits then ? or # are a password when no query key and = follow.
+      for (const pw of [
+        ['2024', '?Spring!'],
+        ['123', '#Abc'],
+        ['12345', '?xyzXYZ'],
+        ['8443', '#frag'],
+      ].map((parts) => parts.join(''))) {
+        expect(run(`postgres://app:${pw}@db.example/app`), pw).toEqual([pw]);
       }
     });
 

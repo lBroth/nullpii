@@ -483,9 +483,12 @@ function hasControlChar(s: string): boolean {
 /** A template or format reference standing for the password
  * (`${DB_PASSWORD}`, `$PASS`, `%(password)s`). */
 const USERINFO_PASSWORD_REFERENCE = /^(?:\$|%\()/;
-/** A port followed by a query or a fragment (`host:8080?to=a@b`): the
- * authority of a URL with no userinfo, not a password. */
-const PORT_THEN_QUERY = /^\d{1,5}[?#]/;
+/** A port followed by a query that opens with a key and its `=`
+ * (`host:8080?to=a@b`): the authority of a URL with no userinfo, not a
+ * password. Digits then `?` or `#` alone are not enough: `2024?Spring!`
+ * and `123#Abc` are passwords, and a fragment (`8443#frag@x`) cannot be
+ * told from one. */
+const PORT_THEN_QUERY = /^\d{1,5}\?[\w.%-]{1,64}=/;
 
 /** True when the password in a URL's userinfo is a literal, not a
  * reference to one, a mask, a placeholder or a stand-in word

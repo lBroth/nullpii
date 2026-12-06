@@ -6,11 +6,12 @@ Finds personal data and secrets in the summary and the description of Jira issue
 
 1. An issue is created, or its summary or description changes: the app queues a scan. Scans of one issue run one at a time.
 2. The scan runs the nullpii model on the text, inside the app's Forge function. Nothing leaves Atlassian.
-3. If it finds anything, the app saves the current summary and description in secret storage (`kvs.setSecret`, one key per issue), reads the issue again, and rewrites it with the placeholders only if nobody changed it meanwhile. The description keeps its formatting: only text is replaced (text, expand titles, image alt texts). If Jira refuses the edit, the saved originals are put back as they were.
+3. If it finds anything, the app saves the current summary and description in secret storage (`kvs.setSecret`, one key per issue), reads the issue again, and rewrites it with the placeholders only if nobody changed it meanwhile. The description keeps its formatting: only text is replaced (text, expand titles, image alt texts). If Jira refuses the edit, or the edit fails while the issue is still as the scan read it, the saved originals are put back as they were; if the issue is gone by then, they are deleted.
 4. The app's key-value store records what was replaced: counts per field and label, when, and the engine version. Never the values. The issue property `nullpii-findings` is a copy of that record for other tools; the app never reads it back, since anyone who can edit the issue can change it.
 5. The issue panel shows the counts and the current text. "Show originals" returns the saved text only to a user with the *Administer projects* permission on the issue's project, checked on the server as that user (`GET /rest/api/3/mypermissions`).
 6. The Rovo action "Read issue with personal data masked" masks anything added since the last redaction. It answers only for an issue the calling user can browse.
-7. When an issue is deleted, the app deletes its saved originals and its record.
+7. When an issue is deleted, the app deletes its saved originals and its record. Jira sends no issue events when a whole project is deleted, so the app notes, for each issue it scans, the project it is in; when a project is permanently deleted, the app checks each issue it noted there and deletes what it kept about the ones that are gone. A project moved to the trash keeps its issues, and the app keeps their originals until it is deleted for good.
+8. A scan that fails three times, or that Jira refuses outright (400, 401, 403), is given up: the panel says so, with a short reason code, and "Scan again" tries again.
 
 ## Build
 

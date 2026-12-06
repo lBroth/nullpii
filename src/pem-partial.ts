@@ -13,9 +13,10 @@ import type { RecognizerSpan } from './types/index.js';
  * of at least {@link MIN_LINE_CHARS} characters. Only the line that ends
  * the body may be shorter: the one before the trailer, one that ends in
  * `=` padding, or the piece of a line where the text cuts the block off
- * (see {@link isCutOffPiece}). Lines are separated by a newline, a literal `\n` (a key
- * in a JSON string or an env file), or a single space (a key flattened
- * onto one line), the same separator throughout the block. Every line
+ * (see {@link isCutOffPiece}). Lines are separated by a newline, a
+ * literal `\n` (a key in a JSON string or an env file), or a single space
+ * (a key flattened onto one line), the same separator throughout the
+ * block. Every line
  * has the indentation of the first one (a key in a YAML block scalar).
  * After a header, `Proc-Type:` and `DEK-Info:` lines (RFC 1421, legacy
  * encrypted OpenSSL keys) and OpenPGP armor headers (RFC 4880 §6.2) may
@@ -132,7 +133,7 @@ function walkForward(text: string, from: number, trailer: string): Walk | null {
     const padded = run.endsWith(PADDING);
     const long = run.replace(TRAILING_PADDING, '').length >= MIN_LINE_CHARS;
     const short = !long && !padded;
-    if (short && !(keyMaterial && isLastPiece(text, content, run, kind, trailer))) break;
+    if (short && !(keyMaterial && isLastPiece(text, content, run, depth, kind, trailer))) break;
     if (long) keyMaterial = true;
     if (NON_LETTER_BASE64.test(run)) sawKeyChar = true;
     pos = content + run.length;
@@ -194,32 +195,32 @@ function walkBackward(text: string, to: number, header: string): Walk | null {
 
 /**
  * True when `run`, a base64 run shorter than a body line that starts at
- * `from` after body lines, is the body's last line: the trailer follows
- * it, or it is the piece of a line where the text cuts the block off
- * (see {@link isCutOffPiece}) and ends its line.
+ * `from` after body lines indented by `depth`, is the body's last line:
+ * the trailer follows it, or it is the piece of a line where the text
+ * cuts the block off (see {@link isCutOffPiece}).
  */
 function isLastPiece(
   text: string,
   from: number,
   run: string,
+  depth: string,
   kind: Separator,
   trailer: string,
 ): boolean {
   const end = from + run.length;
   if (run.length === 0) return false;
   if (trailerAt(text, end, kind, trailer)) return true;
-  const endsText = end === text.length;
-  const endsLine =
-    endsText || separatorAt(text, end, kind) > 0 || STRING_QUOTES.includes(text.charAt(end));
-  return endsLine && isCutOffPiece(run, endsText);
+  if (end === text.length) return true;
+  const edge =
+    STRING_QUOTES.includes(text.charAt(end)) || endsIndentedBlock(text, end, depth, kind);
+  return edge && isCutOffPiece(run);
 }
 
 /**
  * True when `run`, a base64 run shorter than a body line that starts at
  * `start` before body lines indented by `depth`, is the body's first
  * line: the header comes before it, or it is the piece of a line where
- * the text starts inside the block (see {@link isCutOffPiece}) and
- * starts its line.
+ * the text starts inside the block (see {@link isCutOffPiece}).
  */
 function isFirstPiece(
   text: string,
@@ -230,22 +231,53 @@ function isFirstPiece(
   header: string,
 ): boolean {
   const lineStart = text.endsWith(depth, start) ? start - depth.length : start;
-  if (start === 0 || lineStart === 0) return true;
+  if (lineStart === 0) return true;
   const sep = separatorBefore(text, lineStart, kind);
-  const startsLine = sep > 0 || STRING_QUOTES.includes(text.charAt(start - 1));
   if (sep > 0 && text.endsWith(header, lineStart - sep)) return true;
-  return startsLine && isCutOffPiece(run, false);
+  const edge =
+    STRING_QUOTES.includes(text.charAt(start - 1)) ||
+    (lineStart < start && startsIndentedBlock(text, lineStart - sep, depth, kind, sep));
+  return edge && isCutOffPiece(run);
 }
 
 /**
- * True when a short run next to body lines reads as the piece of a key
- * line that a cut left: it touches the edge of the text, or holds a
- * digit, `+` or `/` (a word such as `EOF` after a heredoc does not).
- * Without this, up to {@link MIN_LINE_CHARS} − 1 characters of key were
- * left in clear.
+ * True when a short run next to body lines, away from the text's edge,
+ * reads as the piece of a key line that a cut left: it holds a digit,
+ * `+` or `/`, and stands where the string or the indented block holding
+ * the key ends (`…\\nAb3"`, a YAML block scalar). A short line among
+ * other lines of the same indentation (`EOF2` after a heredoc, `v2`
+ * before a block, a word after a key flattened onto one line) stays
+ * readable: nothing tells it from text. At the very start or end of the
+ * text, any piece is taken. Without these, up to {@link MIN_LINE_CHARS}
+ * − 1 characters of key were left in clear.
  */
-function isCutOffPiece(run: string, atTextEdge: boolean): boolean {
-  return atTextEdge || NON_LETTER_BASE64.test(run);
+function isCutOffPiece(run: string): boolean {
+  return NON_LETTER_BASE64.test(run);
+}
+
+/** True when the indented block holding a body ends at the line break
+ * at `end`: the next line is indented less than `depth`. */
+function endsIndentedBlock(text: string, end: number, depth: string, kind: Separator): boolean {
+  if (kind !== 'newline' || depth.length === 0) return false;
+  const sep = separatorAt(text, end, kind);
+  if (sep === 0) return false;
+  const next = end + sep;
+  return indentEnd(text, next) - next < depth.length;
+}
+
+/** True when the indented block holding a body starts after the line
+ * that ends at `prevEnd` (before a separator of `sep` characters): that
+ * line is indented less than `depth`. */
+function startsIndentedBlock(
+  text: string,
+  prevEnd: number,
+  depth: string,
+  kind: Separator,
+  sep: number,
+): boolean {
+  if (kind !== 'newline' || depth.length === 0 || sep === 0) return false;
+  const prevStart = text.lastIndexOf(LF, prevEnd - 1) + 1;
+  return indentEnd(text, prevStart) - prevStart < depth.length;
 }
 
 /** Which separator follows a BEGIN marker at `i`, if any. */

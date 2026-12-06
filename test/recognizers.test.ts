@@ -382,33 +382,43 @@ describe('runRecognizers', () => {
       const run = await partial();
       const head = pemMarker('BEGIN', 'PRIVATE KEY');
       const foot = pemMarker('END', 'PRIVATE KEY');
-      // Trailer cut off: the last piece ends the text, or its line.
+      // Trailer cut off: the last piece ends the text, the string or the
+      // indented block holding the key.
       for (const piece of ['Q1w', 'QQQQQQQQQQQQQQQ', 'a+b/9']) {
         const block = [head, pemLine, pemLine, piece].join('\n');
         expect(run(block), piece).toEqual([block]);
       }
-      const ended = [head, pemLine, 'Ab1/cd'].join('\n');
-      expect(run(`${ended}\n[log truncated]`)).toEqual([ended]);
       const escaped = [head, pemLine, 'Q1w'].join('\\n');
       expect(run(`{"key": "${escaped}"}`)).toEqual([escaped]);
-      // Header cut off: the first piece starts the text, or its line.
+      const yamlEnd = [`  ${head}`, `  ${pemLine}`, '  Ab1/c'].join('\n');
+      expect(run(`key: |\n${yamlEnd}\nnext: x`)).toEqual([yamlEnd.trimStart()]);
+      // Header cut off: the first piece starts the text, the string or the
+      // indented block holding the key.
       for (const piece of ['w9', 'QQQQQQQQQQQQQQQ', '+b/']) {
         const block = [piece, pemLine, foot].join('\n');
         expect(run(block), piece).toEqual([block]);
       }
       const indented = ['  Ab1', `  ${pemLine}`, `  ${foot}`].join('\n');
       expect(run(`key: |\n${indented}`)).toEqual([indented.trimStart()]);
+      const atEdge = ['  bCd', `  ${pemLine}`, `  ${foot}`].join('\n');
+      expect(run(atEdge)).toEqual([atEdge.trimStart()]);
     });
 
-    it('leaves a word or a date next to a cut-off PEM block readable', async () => {
+    it('leaves a short line or word next to a cut-off PEM block readable', async () => {
       const run = await partial();
       const head = pemMarker('BEGIN', 'PRIVATE KEY');
       const foot = pemMarker('END', 'PRIVATE KEY');
       const body = [head, pemLine, pemLine].join('\n');
       expect(run(`${body}\nEOF\n`)).toEqual([body]);
+      expect(run(`cat > k <<EOF2\n${body}\nEOF2\nls`)).toEqual([body]);
       expect(run(`${body}\n2024-01-01 10:00 next`)).toEqual([body]);
+      // A piece followed by other lines is not told from text: left in clear.
+      expect(run(`${body}\nAb1/cd\n[log truncated]`)).toEqual([body]);
+      const flat = [head, pemLine, pemLine].join(' ');
+      expect(run(`${flat} v2 is the key`)).toEqual([flat]);
       const tail = [pemLine, foot].join('\n');
       expect(run(`Build OK\nDone\n${tail}`)).toEqual([tail]);
+      expect(run(`ls -la\nv2\n${tail}`)).toEqual([tail]);
       expect(run(`at 10:00:01\n${tail}`)).toEqual([tail]);
     });
 

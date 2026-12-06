@@ -61,6 +61,7 @@ await build({
   external: ['onnxruntime-node', 'tokenizers'],
   // onnxruntime-web's Node build, CommonJS.
   alias: { 'onnxruntime-web': resolve('node_modules/onnxruntime-web/dist/ort.node.min.js') },
+  define: { __NULLPII_VERSION__: JSON.stringify(coreVersion) },
   plugins: [fixedVersion],
   logLevel: 'warning',
 });

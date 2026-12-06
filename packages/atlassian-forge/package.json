@@ -8,16 +8,24 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "package": "node scripts/package.mjs"
+    "package": "node scripts/package.mjs",
+    "test": "vitest run"
   },
   "dependencies": {
+    "@forge/api": "^8.5.1",
+    "@forge/bridge": "^7.4.0",
+    "@forge/events": "^3.0.11",
+    "@forge/react": "^12.6.0",
+    "@forge/resolver": "^2.0.2",
     "@huggingface/tokenizers": "0.2.0",
-    "onnxruntime-web": "1.31.1"
+    "onnxruntime-web": "1.31.1",
+    "react": "^18.3.1"
   },
   "devDependencies": {
-    "typescript": "^5.9.3",
-    "nullpii": "file:../..",
+    "@types/node": "^24.0.0",
+    "@types/react": "^18.3.32",
     "esbuild": "^0.28.2",
-    "@types/node": "^24.0.0"
+    "nullpii": "file:../..",
+    "typescript": "^5.9.3"
   }
 }

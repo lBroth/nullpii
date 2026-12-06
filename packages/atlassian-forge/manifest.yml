@@ -1,0 +1,80 @@
+# nullpii for Jira: finds personal data and secrets in issues, inside Atlassian.
+# Build the upload directory first: npm run package -- <model dir>
+modules:
+  trigger:
+    - key: issue-text-changed
+      function: on-issue-event-fn
+      events:
+        - avi:jira:created:issue
+        - avi:jira:updated:issue
+      filter:
+        ignoreSelf: true
+  consumer:
+    - key: scan-consumer
+      queue: nullpii-scan
+      function: scan-issue-fn
+  jira:issuePanel:
+    - key: findings-panel
+      resource: panel
+      resolver:
+        function: panel-fn
+      render: native
+      title: Personal data and secrets
+      icon: resource:panel-icon;icon.svg
+  action:
+    - key: masked-issue
+      name: Read issue with personal data masked
+      function: masked-issue-fn
+      actionVerb: GET
+      description: |
+        Returns the summary and description of a Jira issue with every person,
+        email, phone number, address, account number, secret and other personal
+        detail replaced by a label such as [PERSON] or [SECRET]. Use it to read
+        an issue without seeing personal data.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: false
+          description: The key of the issue, e.g. PROJ-123. Default the issue in context.
+  rovo:agent:
+    - key: masked-reader
+      name: Privacy-safe issue reader
+      description: Reads Jira issues with personal data and secrets masked.
+      prompt: |
+        You help people work with Jira issues without exposing personal data.
+        To read an issue, always call the "Read issue with personal data masked"
+        action and work only from what it returns. Never ask for or repeat the
+        masked values. Labels such as [PERSON] or [SECRET] stand for removed data.
+      conversationStarters:
+        - Summarise this issue without personal data
+      actions:
+        - masked-issue
+  function:
+    - key: on-issue-event-fn
+      handler: index.onIssueEvent
+    - key: scan-issue-fn
+      handler: index.scanIssue
+      timeoutSeconds: 900
+    - key: panel-fn
+      handler: index.panel
+    - key: masked-issue-fn
+      handler: index.maskedIssue
+resources:
+  - key: panel
+    path: src/frontend/index.tsx
+  - key: panel-icon
+    path: static
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+app:
+  # `forge register` writes this app's id here.
+  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  runtime:
+    name: nodejs24.x
+    memoryMB: 1024
+  package:
+    bundler: manual@2026
+    path: out

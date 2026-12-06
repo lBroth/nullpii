@@ -6,6 +6,7 @@ import {
   credentialKeyValue,
   credentialNameValue,
   namesInterfaceTextOrPage,
+  namesPasswordUiAction,
 } from './credential-keys.js';
 import { isStandInValue } from './stand-in-values.js';
 import type { RecognizerSpan } from './types/index.js';
@@ -208,7 +209,39 @@ function fieldSpan(kind: CredentialValue, m: RegExpExecArray, text: string): Rec
   if (credentialKeyValue(key) !== kind) return null;
   if (!fitsValue(kind, value) || !isCredentialLiteral(value)) return null;
   const end = m.index + m[0].length - closingQuote;
-  return { start: end - value.length, end };
+  const start = end - value.length;
+  if (namesPasswordUiAction(key) && readsAsInterfaceValue(text, start, value)) return null;
+  return { start, end };
+}
+
+/** Values of a flag or a state, any case: after an interface-action
+ * key (`showPassword: visible`), the state of a control, not a password. */
+const UI_STATE_WORDS: ReadonlySet<string> = new Set([
+  'true',
+  'false',
+  'yes',
+  'no',
+  'on',
+  'off',
+  'visible',
+  'hidden',
+  'enabled',
+  'disabled',
+  'show',
+  'hide',
+  '0',
+  '1',
+]);
+const QUOTES = '"\'`';
+const BLANKS = ' \t';
+
+/** True when `value`, at `start` after an interface-action key, cannot
+ * be a password: a state word, or the first word of a quoted text with
+ * blanks (`"Change password"`, a caption). Anything else is masked. */
+function readsAsInterfaceValue(text: string, start: number, value: string): boolean {
+  if (UI_STATE_WORDS.has(value.toLowerCase())) return true;
+  const end = start + value.length;
+  return QUOTES.includes(text.charAt(start - 1)) && BLANKS.includes(text.charAt(end));
 }
 
 /** The value a match of {@link fieldPattern} took, and the length of

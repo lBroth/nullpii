@@ -94,8 +94,9 @@ const UI_TEXT_WORDS: ReadonlySet<string> = new Set([
 
 /** Actions of an interface on a password, written right before its
  * word: `change_password`, `resetPassword`, `showpassword`,
- * `forgot-password`. Such a key names a button, a flag or a caption
- * (`"Change password"`, `visible`), not the password. Not `new`, `old`,
+ * `forgot-password`. Such a key may name a button, a flag or a caption
+ * (`"Change password"`, `visible`), or hold a password
+ * (`RESET_PASSWORD=…`): the value decides. Not `new`, `old`,
  * `current` or `confirm`: `new_password` and `confirm_password` hold
  * one. */
 const UI_ACTION_WORDS: ReadonlySet<string> = new Set([
@@ -154,8 +155,9 @@ export const CREDENTIAL_KEY_BEFORE = new RegExp(
  * last word that ends in a word of the list run together with the one
  * before (`adminpassword`, `clientsecret`): `null` when it is not a
  * credential key, names one only for the UUID filter, or names
- * interface text about one, an interface action on a password
- * (`change_password`, `showpassword`) or a page of results.
+ * interface text about one or a page of results. A key naming an
+ * interface action on a password (`change_password`) still names a
+ * password: see {@link namesPasswordUiAction}.
  */
 export function credentialKeyValue(key: string): CredentialValue | null {
   if (NOT_CREDENTIAL_KEYS.has(key)) return null;
@@ -163,7 +165,24 @@ export function credentialKeyValue(key: string): CredentialValue | null {
   if (namesTextOrPage(words)) return null;
   const tail = credentialTail(words);
   if (tail === undefined) return runTogetherValue(words.at(-1) ?? '');
-  return namesUiAction(tail.value, words.at(-tail.words.length - 1) ?? '') ? null : tail.value;
+  return tail.value;
+}
+
+/**
+ * True when the key `key` ends in a password word right after a word of
+ * {@link UI_ACTION_WORDS}, split or run together (`change_password`,
+ * `resetPassword`, `showpassword`): it may name a button, a flag or a
+ * caption, and the field recognizers leave a value readable only when
+ * it reads as one.
+ */
+export function namesPasswordUiAction(key: string): boolean {
+  const words = keyWords(key);
+  const tail = credentialTail(words);
+  if (tail !== undefined) {
+    return namesUiAction(tail.value, words.at(-tail.words.length - 1) ?? '');
+  }
+  const found = runTogetherTail(words.at(-1) ?? '');
+  return found !== undefined && namesUiAction(found.entry.value, found.before);
 }
 
 /**
@@ -192,11 +211,18 @@ function credentialTail(words: readonly string[]): CredentialKeyWord | undefined
 
 /** The value a lower-cased key word names when it ends in a run-together
  * word of the list after other letters (`adminpassword`, `awsaccesskey`),
- * the longest such word deciding; `null` when none, when what comes
+ * the longest such word deciding; `null` when none, or when what comes
  * before it ends in a word of interface text or of a page of results
- * (`labelpassword`, `nextpagetoken`), or is a word of
- * {@link UI_ACTION_WORDS} before a password word (`changepassword`). */
+ * (`labelpassword`, `nextpagetoken`). */
 function runTogetherValue(word: string): CredentialValue | null {
+  const found = runTogetherTail(word);
+  if (found === undefined) return null;
+  return endsInTextOrPageWord(found.before) ? null : found.entry.value;
+}
+
+/** The longest run-together word of the list that `word` ends in after
+ * other letters, and the letters before it. */
+function runTogetherTail(word: string): { entry: CredentialKeyWord; before: string } | undefined {
   let best: CredentialKeyWord | undefined;
   for (const entry of CREDENTIAL_KEY_WORDS) {
     const joined = entry.words.join('');
@@ -205,9 +231,8 @@ function runTogetherValue(word: string): CredentialValue | null {
     }
     if (best === undefined || joined.length > best.words.join('').length) best = entry;
   }
-  if (best === undefined) return null;
-  const before = word.slice(0, word.length - best.words.join('').length);
-  return endsInTextOrPageWord(before) || namesUiAction(best.value, before) ? null : best.value;
+  if (best === undefined) return undefined;
+  return { entry: best, before: word.slice(0, word.length - best.words.join('').length) };
 }
 
 /** True when a key whose last word names a `value` credential, after

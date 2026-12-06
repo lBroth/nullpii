@@ -2,7 +2,11 @@
 
 import { describe, expect, it } from 'vitest';
 import { isCredentialLiteral } from '../src/credential-fields.js';
-import { CREDENTIAL_KEY_BEFORE, credentialKeyValue } from '../src/credential-keys.js';
+import {
+  CREDENTIAL_KEY_BEFORE,
+  credentialKeyValue,
+  namesPasswordUiAction,
+} from '../src/credential-keys.js';
 import { DEFAULT_RECOGNIZERS } from '../src/defaults.js';
 import { runRecognizers } from '../src/recognizers.js';
 
@@ -62,7 +66,7 @@ describe('credentialKeyValue', () => {
     }
   });
 
-  it('reads a key whose password word follows an interface action as a label, not a token key', () => {
+  it('reads a key whose password word follows an interface action as a password key that may name a control', () => {
     for (const key of [
       'changepassword',
       'resetpassword',
@@ -70,8 +74,13 @@ describe('credentialKeyValue', () => {
       'change_password',
       'resetPassword',
       'forgot-password',
+      'ADMIN_RESET_PASSWORD',
     ]) {
-      expect(credentialKeyValue(key), key).toBeNull();
+      expect(credentialKeyValue(key), key).toBe('password');
+      expect(namesPasswordUiAction(key), key).toBe(true);
+    }
+    for (const key of ['password', 'new_password', 'reset_token', 'password_reset_token']) {
+      expect(namesPasswordUiAction(key), key).toBe(false);
     }
     for (const key of [
       'reset_token',
@@ -293,16 +302,31 @@ describe('core:password-field and core:token-field', () => {
     expect(masked(`tool --password ${dashed}`)).toEqual([dashed]);
   });
 
-  it('leave the caption after an interface-action password key readable, not a token or a new password', () => {
+  it('leave a caption or a state after an interface-action password key readable, not a password', () => {
     for (const text of [
       'changepassword: "Change password"',
-      'resetpassword: Resetting',
+      'forgot_password: "Forgot your password?"',
+      '"changePassword": "Change password"',
       'showpassword: visible',
+      'show_password: Disabled',
       'change_password = "Change it"',
-      `forgotPassword: "${'Forgotten?'}"`,
     ]) {
       expect(masked(text), text).toEqual([]);
     }
+    // Any other value may be the password, as before these keys were read as controls.
+    const amp = ['Tr0ub', '4dor'].join('');
+    expect(masked(`RESET_PASSWORD=${amp}&3`)).toEqual([amp]);
+    for (const text of [
+      `ADMIN_RESET_PASSWORD=${password}`,
+      `export CHANGE_PASSWORD="${password}"`,
+      `reset_password: ${password}`,
+      `{"resetPassword":"${password}"}`,
+      `change_password=${password}`,
+      `changePassword: ${password} and more`,
+    ]) {
+      expect(masked(text), text).toEqual([password]);
+    }
+    expect(masked('resetpassword: Resetting')).toEqual(['Resetting']);
     for (const text of [`newpassword=${password}`, `new_password: ${password}`]) {
       expect(masked(text), text).toEqual([password]);
     }

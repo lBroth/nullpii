@@ -453,11 +453,13 @@ export const DEFAULT_RECOGNIZERS: readonly Recognizer[] = [
   // the password only, so the rest of the URL stays readable. A
   // reference, a mask or a stand-in (`${DB_PASSWORD}`, `%(password)s`,
   // `****`, `password`, `changeme`) is left alone. `core:url` covers
-  // http(s) URLs whole.
+  // http(s) URLs whole. The userinfo ends at the last `@` before the end
+  // of the authority (`/`, `?`, `#`), as URL parsers read it, so an
+  // unencoded `@` in the password (`app:p@ss@db`) is masked with it.
   {
     id: 'core:url-userinfo-password',
     pattern:
-      /(?<=\b[A-Za-z][A-Za-z0-9+.\-]{1,30}:\/\/[^\s:/@"'<>{}]{0,128}:)[^\s/@"'<>{}]{1,256}(?=@[A-Za-z0-9\[])/g,
+      /(?<=\b[A-Za-z][A-Za-z0-9+.\-]{1,30}:\/\/[^\s:/@"'<>{}]{0,128}:)[^\s/?#"'<>{}]{1,256}(?=@[A-Za-z0-9\[])/g,
     label: 'secret',
     confidence: 0.95,
     validate: userinfoPasswordLiteral,

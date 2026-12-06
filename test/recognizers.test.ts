@@ -465,6 +465,16 @@ describe('runRecognizers', () => {
       }
     });
 
+    it('masks a userinfo password up to the last @ before the host', async () => {
+      const run = await only('core:url-userinfo-password');
+      const withAt = ['p', '@', 'ssw0rd-Fake9'].join('');
+      const twoAts = ['ab', '@', 'cd:ef', '@', 'gh1'].join('');
+      expect(run(`postgres://app:${withAt}@db.internal/x`)).toEqual([withAt]);
+      expect(run(`amqp://bus:${twoAts}@mq.example:5672`)).toEqual([twoAts]);
+      expect(run(`redis://:${withAt}@cache.example?mail=ops@team.example`)).toEqual([withAt]);
+      expect(run(`ftp://app:${password}@files.example/inbox@2024`)).toEqual([password]);
+    });
+
     it('leaves a userinfo password that is a reference or a mask readable', async () => {
       const run = await only('core:url-userinfo-password');
       for (const url of [

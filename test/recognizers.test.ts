@@ -526,11 +526,18 @@ describe('runRecognizers', () => {
     it('masks a userinfo password up to the last @ before the host', async () => {
       const run = await only('core:url-userinfo-password');
       const withAt = ['p', '@', 'ssw0rd-Fake9'].join('');
-      const twoAts = ['ab', '@', 'cd:ef', '@', 'gh1'].join('');
+      const twoAts = ['ab', '@', 'cd#ef', '@', 'gh1'].join('');
       expect(run(`postgres://app:${withAt}@db.internal/x`)).toEqual([withAt]);
       expect(run(`amqp://bus:${twoAts}@mq.example:5672`)).toEqual([twoAts]);
       expect(run(`redis://:${withAt}@cache.example?mail=ops@team.example`)).toEqual([withAt]);
       expect(run(`ftp://app:${password}@files.example/inbox@2024`)).toEqual([password]);
+      // An @ then a host and a : ends the userinfo there: the first @ does, as before.
+      expect(run('amqp://bus:ab@cd:ef@gh1@mq.example')).toEqual(['ab']);
+      const pw = ['Xy9Kq2', 'Lm'].join('');
+      expect(run(`git+ssh://u:${pw}@host:repo@v1.2`)).toEqual([pw]);
+      // Never across a blank, real or escaped.
+      expect(run(`postgres://u:${pw}@db\tother@x.example`)).toEqual([pw]);
+      expect(run(`postgres://u:${pw}@db\\tother@x.example`)).toEqual([pw]);
     });
 
     it('masks a userinfo password with an unencoded # or ?, and no query after a host', async () => {
@@ -575,8 +582,17 @@ describe('runRecognizers', () => {
       // With no host after any @ in reach, the first @ ends it, as before.
       const comma = ['p,ss', 'Word9'].join('');
       expect(run(`postgres://u:${comma}@db`)).toEqual([comma]);
-      // Never across an escaped line break.
-      expect(run(`postgres://u:${pw}\\nX=a@b.example`)).toEqual([]);
+      // With no host after an @ in reach, the reading before 0.6.0 applies,
+      // escaped line breaks included: a password may hold a literal \n.
+      expect(run(`postgres://u:${pw}\\nX=a@b.example`)).toEqual([`${pw}\\nX=a`]);
+      for (const raw of [
+        ['p', '\\n', 'ass99'],
+        ['pa', '\\r', 'ss99'],
+        ['a', '\\\\n', 'b12'],
+      ]) {
+        const value = raw.join('');
+        expect(run(`postgres://app:${value}@db.example.com/x`), value).toEqual([value]);
+      }
     });
 
     it('leaves a userinfo password that is a reference or a mask readable', async () => {

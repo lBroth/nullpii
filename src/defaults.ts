@@ -88,26 +88,30 @@ export const DEFAULT_MODEL_SHA256: Readonly<Record<string, string>> = {
  * authority. */
 const USERINFO_BEFORE_PASSWORD =
   '(?<=\\b[A-Za-z][A-Za-z0-9+.\\-]{1,30}:\\/\\/[^\\s:/?#@"\'<>{}]{0,128}:)';
-/** A backslash that does not open a literal `\n` or `\r`: a password may
- * hold one, but never runs across an escaped line break. */
-const NOT_ESCAPED_BREAK = '\\\\(?![rn])';
+/** A backslash that does not open a literal `\n`, `\r` or `\t`: the
+ * first reading of a password may hold one, but never runs across an
+ * escaped line break or tab. */
+const NOT_ESCAPED_BLANK = '\\\\(?![rnt])';
 /** A host as a URL writes it (a name, an IPv4 or a bracketed IPv6) with
  * its port, then what ends an authority or a list of URLs: `/`, `?`,
  * `#`, a blank, a quote, a backslash (a literal `\n`), `,`, `;` or the
  * end. */
 const USERINFO_HOST =
   '@(?:[A-Za-z0-9][A-Za-z0-9._-]{0,252}|\\[[0-9A-Fa-f:.]{2,45}\\])(?::\\d{1,5})?(?=[\\s/?#"\'<>{}\\\\,;]|$)';
-/** A host and the start of its query (`host?to=`): after an `@`, the
- * end of a userinfo, never inside a password. */
-const USERINFO_HOST_THEN_QUERY = '[A-Za-z0-9][A-Za-z0-9._-]{0,252}(?::\\d{1,5})?\\?[\\w.%-]{0,64}=';
+/** A host then a `:` (a port, or an scp-like path: `host:repo`) or the
+ * start of a query (`host?to=`): after an `@`, the end of a userinfo,
+ * never inside a password. */
+const USERINFO_HOST_THEN_MORE = '[A-Za-z0-9][A-Za-z0-9._-]{0,252}(?::|\\?[\\w.%-]{0,64}=)';
 /** The password, first reading: up to the last `@` followed by a host,
- * across `@`, `?` and `#` (`p@ss#1@db`) but not `,`, `;`, a line break
- * or a host and its query, so it never takes a host and what follows it
- * (`pw@db,user=bob@corp.example`, `pw@db?to=a@b.example`). */
-const USERINFO_PASSWORD_TO_HOST = `(?:[^\\s/"'<>{}\\\\,;@]|@(?!${USERINFO_HOST_THEN_QUERY})|${NOT_ESCAPED_BREAK}){1,256}(?=${USERINFO_HOST})`;
-/** The password, second reading when the first finds no such host: up
- * to the first `@`, as before (`p,ss@db`). */
-const USERINFO_PASSWORD_TO_FIRST_AT = `(?:[^\\s/@"'<>{}\\\\]|${NOT_ESCAPED_BREAK}){1,256}(?=@[A-Za-z0-9\\[])`;
+ * across `@`, `?` and `#` (`p@ss#1@db`) but not `,`, `;`, a blank, a
+ * literal `\n`, `\r` or `\t`, or a host and its port, path or query, so
+ * it never takes a host and what follows it (`pw@db,user=bob@corp.example`,
+ * `pw@db?to=a@b.example`, `pw@host:repo@v1.2`). */
+const USERINFO_PASSWORD_TO_HOST = `(?:[^\\s/"'<>{}\\\\,;@]|@(?!${USERINFO_HOST_THEN_MORE})|${NOT_ESCAPED_BLANK}){1,256}(?=${USERINFO_HOST})`;
+/** The password, second reading when the first finds no such host:
+ * exactly the reading before 0.6.0, up to the first `@` (`p,ss@db`,
+ * `p\nass@db`). */
+const USERINFO_PASSWORD_TO_FIRST_AT = `[^\\s/@"'<>{}]{1,256}(?=@[A-Za-z0-9\\[])`;
 /** Pattern of `core:url-userinfo-password`. Every quantifier is bounded,
  * and a password starts only after the first `:` of a userinfo. */
 const URL_USERINFO_PASSWORD_PATTERN = new RegExp(

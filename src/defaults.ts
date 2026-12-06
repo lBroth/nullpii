@@ -84,20 +84,21 @@ export const DEFAULT_MODEL_SHA256: Readonly<Record<string, string>> = {
 };
 
 /** The lookbehind of `core:url-userinfo-password`: a scheme, `://`, and
- * a user name up to its `:`. The name stops at `?` and `#`, which end an
- * authority. */
+ * a user name up to its `:`, as before 0.6.0: the name may hold `?` and
+ * `#` (`ftp://user#1:pw@host`). A query after a port
+ * (`host:8080?to=a@b`) is left to `userinfoPasswordLiteral`. */
 const USERINFO_BEFORE_PASSWORD =
-  '(?<=\\b[A-Za-z][A-Za-z0-9+.\\-]{1,30}:\\/\\/[^\\s:/?#@"\'<>{}]{0,128}:)';
+  '(?<=\\b[A-Za-z][A-Za-z0-9+.\\-]{1,30}:\\/\\/[^\\s:/@"\'<>{}]{0,128}:)';
 /** A backslash that does not open a literal `\n`, `\r` or `\t`: the
  * first reading of a password may hold one, but never runs across an
  * escaped line break or tab. */
 const NOT_ESCAPED_BLANK = '\\\\(?![rnt])';
 /** A host as a URL writes it (a name, an IPv4 or a bracketed IPv6) with
- * its port, then what ends an authority or a list of URLs: `/`, `?`,
- * `#`, a blank, a quote, a backslash (a literal `\n`), `,`, `;` or the
- * end. */
+ * its port, then what ends an authority, a list of URLs or the markup
+ * around one: `/`, `?`, `#`, a blank, a quote, a backslash (a literal
+ * `\n`), `,`, `;`, a bracket or brace, `<`, `>`, `|`, `&` or the end. */
 const USERINFO_HOST =
-  '@(?:[A-Za-z0-9][A-Za-z0-9._-]{0,252}|\\[[0-9A-Fa-f:.]{2,45}\\])(?::\\d{1,5})?(?=[\\s/?#"\'<>{}\\\\,;]|$)';
+  '@(?:[A-Za-z0-9][A-Za-z0-9._-]{0,252}|\\[[0-9A-Fa-f:.]{2,45}\\])(?::\\d{1,5})?(?=[\\s/?#"\'<>{}()\\[\\]|&\\\\,;]|$)';
 /** A host then a `:` (a port, or an scp-like path: `host:repo`) or the
  * start of a query (`host?to=`): after an `@`, the end of a userinfo,
  * never inside a password. */

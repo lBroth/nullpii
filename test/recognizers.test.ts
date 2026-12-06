@@ -543,6 +543,20 @@ describe('runRecognizers', () => {
       expect(run('amqp://bus:ab@cd:ef@gh1@mq.example')).toEqual(['ab']);
       const pw = ['Xy9Kq2', 'Lm'].join('');
       expect(run(`git+ssh://u:${pw}@host:repo@v1.2`)).toEqual([pw]);
+      // A user name may hold # or ?, as before.
+      for (const user of ['user#1', 'us?er']) {
+        expect(run(`ftp://${user}:${pw}@host.example/x`), user).toEqual([pw]);
+      }
+      // Markup or a pipe after the host ends the authority.
+      const at = ['Pa', '@', 'ss'].join('');
+      for (const text of [
+        `[db](pg://u:${at}@db.example.com)`,
+        `(pg://u:${at}@db.example.com)`,
+        `pg://u:${at}@db.example.com|grep x`,
+        `pg://u:${at}@db.example.com&next`,
+      ]) {
+        expect(run(text), text).toEqual([at]);
+      }
       // Never across a blank, real or escaped.
       expect(run(`postgres://u:${pw}@db\tother@x.example`)).toEqual([pw]);
       expect(run(`postgres://u:${pw}@db\\tother@x.example`)).toEqual([pw]);

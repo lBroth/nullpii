@@ -252,11 +252,16 @@ const TIMESTAMPED_KEY_WORDS: ReadonlySet<string> = new Set(['token', 'session'])
 
 /**
  * True when the last word of `key`, split at `_`, `-`, `.` and camelCase
- * humps, is `token` or `session`: the one kind of credential key whose
- * value may be a timestamp rather than the credential.
+ * humps or run together with the one before as {@link credentialKeyValue}
+ * reads it (`accesstoken`, `sessiontoken`), is `token` or `session`: the
+ * one kind of credential key whose value may be a timestamp rather than
+ * the credential.
  */
 export function endsInTokenOrSession(key: string): boolean {
-  return TIMESTAMPED_KEY_WORDS.has(keyWords(key).at(-1) ?? '');
+  const last = keyWords(key).at(-1) ?? '';
+  if (TIMESTAMPED_KEY_WORDS.has(last)) return true;
+  const runTogether = runTogetherTail(last)?.entry.words.at(-1);
+  return runTogether !== undefined && TIMESTAMPED_KEY_WORDS.has(runTogether);
 }
 
 /** True when `prefix` ends in a word of interface text or of a page of results. */

@@ -407,6 +407,8 @@ describe('core:password-field and core:token-field', () => {
       'session: 2024-01-01T10:00:00Z',
       'session_token: 2024-01-01T10:00:00.123+02:00',
       'access_token=2024-01-01T10:00:00Z',
+      'accesstoken: 2024-01-01T10:00:00Z',
+      'sessiontoken=2024-01-01T10:00:00Z',
       '"resetToken": "2024-01-01T10:00:00Z"',
       '"session": "2024-01-01 10:00:00"',
       '"secret": "projects/123/secrets/db-password/versions/1"',

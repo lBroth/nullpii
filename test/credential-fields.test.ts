@@ -387,10 +387,12 @@ describe('core:password-field and core:token-field', () => {
     }
   });
 
-  it('leave timestamps after a token key and secret manager names readable, not dates after a password key', () => {
+  it('leave timestamps after a token or session key and secret manager names readable, not after other credential keys', () => {
     for (const text of [
       'session: 2024-01-01T10:00:00Z',
       'session_token: 2024-01-01T10:00:00.123+02:00',
+      'access_token=2024-01-01T10:00:00Z',
+      '"resetToken": "2024-01-01T10:00:00Z"',
       '"session": "2024-01-01 10:00:00"',
       '"secret": "projects/123/secrets/db-password/versions/1"',
       'secret: projects/my-project/secrets/api-token',
@@ -399,6 +401,20 @@ describe('core:password-field and core:token-field', () => {
       expect(masked(text), text).toEqual([]);
     }
     expect(masked('secret: arn:aws:s3:::backups-2024/db')).toEqual([]);
+    // After any other credential key a timestamp may be the credential.
+    const stamp = '2024-01-01T10:00:00Z';
+    for (const key of [
+      'secret',
+      'client_secret',
+      'api_key',
+      'x-api-key',
+      'auth',
+      'credentials',
+      'hide_secret',
+      'sessionid',
+    ]) {
+      expect(masked(`${key}: ${stamp}`), key).toEqual([stamp]);
+    }
     // A date after a password key can be the password.
     for (const date of ['1987-06-21', '2019-03-15']) {
       expect(masked(`DB_PASSWORD=${date}`), date).toEqual([date]);

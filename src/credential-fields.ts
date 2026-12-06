@@ -5,6 +5,7 @@ import {
   credentialKeySource,
   credentialKeyValue,
   credentialNameValue,
+  endsInTokenOrSession,
   namesInterfaceTextOrPage,
   namesPasswordUiAction,
 } from './credential-keys.js';
@@ -120,9 +121,10 @@ const PATH_SEGMENT = /^(?:[a-z0-9_.-]+|[A-Z][a-z0-9_.-]*|[A-Z0-9_.-]+)$/;
 /** A UUID, any version. */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** An ISO 8601 date or timestamp (`2024-01-01`, `2024-01-01T10:00:00Z`):
- * after a token or session key, when a session started or a token
- * expires, not the credential. After a password key it can be one (a
- * birth date), and stays masked. */
+ * after a key whose last word is `token` or `session`, when a session
+ * started or a token expires, not the credential. After any other
+ * credential key (`password`, `secret`, `api_key`) it can be the
+ * credential (a birth date), and stays masked. */
 const ISO_TIMESTAMP =
   /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d{1,9})?)?)?(?:Z|[+-]\d{2}:?\d{2})?$/;
 /** The name of a secret in a secret manager, which says where a secret
@@ -176,11 +178,9 @@ function separatesKeyAndValue(sep: string, rawKey: string, value: string): boole
   return rawKey.startsWith(LONG_FLAG) && !NEXT_FLAG.test(value);
 }
 
-/** True when `value` is long enough, and varied enough, for a `kind`
- * value, and a token is not a timestamp. */
+/** True when `value` is long enough, and varied enough, for a `kind` value. */
 function fitsValue(kind: CredentialValue, value: string): boolean {
   if (kind === 'password') return value.length >= MIN_PASSWORD_CHARS;
-  if (ISO_TIMESTAMP.test(value)) return false;
   return value.length >= MIN_TOKEN_CHARS && LETTER.test(value) && DIGIT.test(value);
 }
 
@@ -208,6 +208,7 @@ function fieldSpan(kind: CredentialValue, m: RegExpExecArray, text: string): Rec
   if (!separatesKeyAndValue(sep, rawKey, value)) return null;
   if (credentialKeyValue(key) !== kind) return null;
   if (!fitsValue(kind, value) || !isCredentialLiteral(value)) return null;
+  if (endsInTokenOrSession(key) && ISO_TIMESTAMP.test(value)) return null;
   const end = m.index + m[0].length - closingQuote;
   const start = end - value.length;
   if (namesPasswordUiAction(key) && readsAsInterfaceValue(text, start, value)) return null;

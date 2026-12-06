@@ -245,6 +245,20 @@ function namesUiAction(value: CredentialValue | null, before: string): boolean {
   return value === 'password' && UI_ACTION_WORDS.has(before);
 }
 
+/** Last words of a key whose date or timestamp value says when a
+ * session started or a token expires: `session`, `access_token`,
+ * `resetToken`. */
+const TIMESTAMPED_KEY_WORDS: ReadonlySet<string> = new Set(['token', 'session']);
+
+/**
+ * True when the last word of `key`, split at `_`, `-`, `.` and camelCase
+ * humps, is `token` or `session`: the one kind of credential key whose
+ * value may be a timestamp rather than the credential.
+ */
+export function endsInTokenOrSession(key: string): boolean {
+  return TIMESTAMPED_KEY_WORDS.has(keyWords(key).at(-1) ?? '');
+}
+
 /** True when `prefix` ends in a word of interface text or of a page of results. */
 function endsInTextOrPageWord(prefix: string): boolean {
   for (const w of [...UI_TEXT_WORDS, ...PAGINATION_WORDS]) {

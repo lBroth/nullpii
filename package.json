@@ -61,7 +61,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",
-    "@cyclonedx/cyclonedx-npm": "6.0.1",
+    "@cyclonedx/cyclonedx-npm": "7.0.1",
     "@types/cli-progress": "^3.11.6",
     "@types/debug": "^4.1.13",
     "@types/node": "^22.19.17",

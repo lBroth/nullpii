@@ -62,6 +62,8 @@ export function secretPassLabels(
 /**
  * The secret pass's `secret` spans that overlap a range the first pass
  * saw: a span it found, under any label, or a word it could not read.
+ * In the order of `spans`; sorting both lists, then one sweep, keeps it
+ * O((n + m) log(n + m)) where comparing every pair was O(n·m).
  *
  * @param spans - the secret pass's spans
  * @param seen - the first pass's spans under every label, its unread
@@ -71,7 +73,30 @@ export function secretsSeenByFirstPass<T extends Interval & { readonly label: st
   spans: readonly T[],
   seen: readonly Interval[],
 ): T[] {
-  return spans.filter(
-    (s) => s.label === SECRET && seen.some((r) => r.start < s.end && s.start < r.end),
-  );
+  const secrets = spans.filter((s) => s.label === SECRET);
+  const overlapping = overlappingSeen(secrets, seen);
+  return secrets.filter((s) => overlapping.has(s));
+}
+
+/** The intervals of `spans` that overlap one of `seen` (share at least
+ * one offset; touching is not overlapping). `spans` by end and `seen` by
+ * start: the `seen` ranges that start before a span ends are a prefix
+ * that only grows, and the span overlaps one of them when the furthest
+ * end among them is past its start. */
+function overlappingSeen<T extends Interval>(
+  spans: readonly T[],
+  seen: readonly Interval[],
+): Set<T> {
+  const byEnd = [...spans].sort((a, b) => a.end - b.end);
+  const byStart = [...seen].sort((a, b) => a.start - b.start);
+  const out = new Set<T>();
+  let next = 0;
+  let furthestEnd = Number.NEGATIVE_INFINITY;
+  for (const span of byEnd) {
+    for (let r = byStart[next]; r !== undefined && r.start < span.end; r = byStart[++next]) {
+      furthestEnd = Math.max(furthestEnd, r.end);
+    }
+    if (furthestEnd > span.start) out.add(span);
+  }
+  return out;
 }

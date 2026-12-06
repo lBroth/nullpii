@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import * as fc from 'fast-check';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DecodedSpan } from '../src/gliner-decoder.js';
 import { NullPii } from '../src/nullpii.js';
@@ -136,6 +137,10 @@ describe('secretPassLabels', () => {
   });
 });
 
+/** 200,000 spans against 200,000 ranges: tens of ms sorted, about a
+ * minute compared pair by pair. */
+const SWEEP_BUDGET_MS = 2_000;
+
 describe('secretsSeenByFirstPass', () => {
   const secret = { label: 'secret', start: 10, end: 20 };
 
@@ -153,6 +158,40 @@ describe('secretsSeenByFirstPass', () => {
   it('takes only secrets', () => {
     const person = { label: 'private_person', start: 10, end: 20 };
     expect(secretsSeenByFirstPass([person], [{ start: 10, end: 20 }])).toEqual([]);
+  });
+
+  it('keeps exactly the secrets that overlap a seen range, in their order, as comparing every pair', () => {
+    const interval = fc
+      .tuple(fc.nat(200), fc.nat(30))
+      .map(([start, length]) => ({ start, end: start + length }));
+    const span = fc
+      .tuple(interval, fc.constantFrom('secret', 'private_person'))
+      .map(([i, label]) => ({ ...i, label }));
+    fc.assert(
+      fc.property(
+        fc.array(span, { maxLength: 40 }),
+        fc.array(interval, { maxLength: 40 }),
+        (spans, seen) => {
+          const pairwise = spans.filter(
+            (s) => s.label === 'secret' && seen.some((r) => r.start < s.end && s.start < r.end),
+          );
+          expect(secretsSeenByFirstPass(spans, seen)).toEqual(pairwise);
+        },
+      ),
+    );
+  });
+
+  it('takes time near linear in the spans and ranges, not their product', () => {
+    const count = 200_000;
+    const spans = Array.from({ length: count }, (_, i) => ({
+      label: 'secret',
+      start: i * 4,
+      end: i * 4 + 2,
+    }));
+    const seen = Array.from({ length: count }, (_, i) => ({ start: i * 4 + 2, end: i * 4 + 4 }));
+    const t0 = performance.now();
+    expect(secretsSeenByFirstPass(spans, seen)).toEqual([]);
+    expect(performance.now() - t0).toBeLessThan(SWEEP_BUDGET_MS);
   });
 });
 

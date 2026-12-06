@@ -446,6 +446,9 @@ const MAX_BASIC_PASSWORD = 256;
 /** What `Buffer#toString('utf8')` puts in place of an invalid sequence. */
 const UTF8_REPLACEMENT = '�';
 const TRAILING_PADDING = /=+$/;
+/** What a `Basic` user-id never holds: whitespace, a quote or a brace
+ * (a JSON or template fragment is not one). */
+const NOT_IN_BASIC_USER_ID = /[\s{}"]/;
 
 /**
  * RFC 7617 `Basic` credentials: canonical base64 of `user-id ":"
@@ -465,7 +468,7 @@ export function basicCredentialsValid(value: string): boolean {
   const user = decoded.slice(0, colon);
   const password = decoded.slice(colon + 1);
   if (password.length === 0 || password.length > MAX_BASIC_PASSWORD) return false;
-  return !/[\s{}"]/.test(user) && !hasControlChar(decoded);
+  return !NOT_IN_BASIC_USER_ID.test(user) && !hasControlChar(decoded);
 }
 
 /** True when `s` holds a C0 control character or DEL. */

@@ -34,11 +34,12 @@
    "AMD EPYC 9V45 96-Core Processor",
    "AMD EPYC 9V74 80-Core Processor",
    "INTEL(R) XEON(R) PLATINUM 8573C",
-   "Intel(R) Xeon(R) 6975P-C"
+   "Intel(R) Xeon(R) 6975P-C",
+   "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz"
   ],
   "model": "lBroth/nullpii@5dd3c7991483c3b1bccb68beba53890d24cbd2d3",
-  "nullpii": "0.5.4"
+  "nullpii": "0.6.0"
  },
  "names": "run",
- "version": "0.5"
+ "version": "0.6"
 }

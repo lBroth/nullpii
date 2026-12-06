@@ -1,263 +1,263 @@
 {
- "covered": 3818,
+ "covered": 3855,
  "secrets": 5776,
  "tools": {
   "deberta": {
-   "leak_covered": 0.5529072812991095,
-   "leak_uncovered": 0.5439223697650664
+   "leak_covered": 0.5559014267185474,
+   "leak_uncovered": 0.5377407600208225
   },
   "deberta+agent": {
-   "leak_covered": 0.5534311157674175,
-   "leak_uncovered": 0.5439223697650664
+   "leak_covered": 0.556420233463035,
+   "leak_uncovered": 0.5377407600208225
   },
   "deberta@default": {
-   "leak_covered": 0.5165007857517024,
-   "leak_uncovered": 0.4938712972420838
+   "leak_covered": 0.5198443579766537,
+   "leak_uncovered": 0.48672566371681414
   },
   "deberta@default+agent": {
-   "leak_covered": 0.5172865374541645,
-   "leak_uncovered": 0.4938712972420838
+   "leak_covered": 0.5206225680933853,
+   "leak_uncovered": 0.48672566371681414
   },
   "ettin-68m": {
-   "leak_covered": 0.2773703509690938,
-   "leak_uncovered": 0.43156281920326867
+   "leak_covered": 0.27782101167315176,
+   "leak_uncovered": 0.4336283185840708
   },
   "ettin-68m+agent": {
-   "leak_covered": 0.2773703509690938,
-   "leak_uncovered": 0.432073544433095
+   "leak_covered": 0.27782101167315176,
+   "leak_uncovered": 0.4341488807912546
   },
   "ettin-68m@default": {
-   "leak_covered": 0.6155055002619172,
-   "leak_uncovered": 0.7099080694586313
+   "leak_covered": 0.6166018158236057,
+   "leak_uncovered": 0.7095262883914628
   },
   "ettin-68m@default+agent": {
-   "leak_covered": 0.6155055002619172,
-   "leak_uncovered": 0.7099080694586313
+   "leak_covered": 0.6166018158236057,
+   "leak_uncovered": 0.7095262883914628
   },
   "gliner-onnx-pii-fp32": {
-   "leak_covered": 0.26506024096385544,
-   "leak_uncovered": 0.3978549540347293
+   "leak_covered": 0.26926070038910505,
+   "leak_uncovered": 0.39198334200937013
   },
   "gliner-onnx-pii-fp32+agent": {
-   "leak_covered": 0.2658459926663174,
-   "leak_uncovered": 0.39989785495403474
+   "leak_covered": 0.27003891050583656,
+   "leak_uncovered": 0.39406559083810516
   },
   "gliner-onnx-pii-fp32@default": {
-   "leak_covered": 0.6712938711367208,
-   "leak_uncovered": 0.7042900919305414
+   "leak_covered": 0.6739299610894942,
+   "leak_uncovered": 0.6996356064549714
   },
   "gliner-onnx-pii-fp32@default+agent": {
-   "leak_covered": 0.6718177056050288,
-   "leak_uncovered": 0.7048008171603677
+   "leak_covered": 0.6744487678339819,
+   "leak_uncovered": 0.7001561686621551
   },
   "gliner-pii-large-v1": {
-   "leak_covered": 0.14903090623363016,
-   "leak_uncovered": 0.33707865168539325
+   "leak_covered": 0.15252918287937745,
+   "leak_uncovered": 0.3336803748047892
   },
   "gliner-pii-large-v1+agent": {
-   "leak_covered": 0.14903090623363016,
-   "leak_uncovered": 0.33707865168539325
+   "leak_covered": 0.15252918287937745,
+   "leak_uncovered": 0.3336803748047892
   },
   "gliner-pii-large-v1@default": {
-   "leak_covered": 0.36485070717653223,
-   "leak_uncovered": 0.5536261491317671
+   "leak_covered": 0.36783398184176397,
+   "leak_uncovered": 0.5512753774076002
   },
   "gliner-pii-large-v1@default+agent": {
-   "leak_covered": 0.36485070717653223,
-   "leak_uncovered": 0.5541368743615934
+   "leak_covered": 0.36783398184176397,
+   "leak_uncovered": 0.551795939614784
   },
   "gliner-stream-pii": {
-   "leak_covered": 0.20220010476689365,
-   "leak_uncovered": 0.32277834525025534
+   "leak_covered": 0.20181582360570688,
+   "leak_uncovered": 0.3258719416970328
   },
   "gliner-stream-pii+agent": {
-   "leak_covered": 0.20220010476689365,
-   "leak_uncovered": 0.32533197139938713
+   "leak_covered": 0.20181582360570688,
+   "leak_uncovered": 0.32847475273295157
   },
   "gliner-stream-pii@default": {
-   "leak_covered": 0.6380303823991619,
-   "leak_uncovered": 0.6685393258426966
+   "leak_covered": 0.6363164721141374,
+   "leak_uncovered": 0.672566371681416
   },
   "gliner-stream-pii@default+agent": {
-   "leak_covered": 0.6380303823991619,
-   "leak_uncovered": 0.669050051072523
+   "leak_covered": 0.6363164721141374,
+   "leak_uncovered": 0.6730869338885996
   },
   "nemotron-pii-nemo": {
-   "leak_covered": 0.31849135673127293,
-   "leak_uncovered": 0.2752808988764045
+   "leak_covered": 0.3188067444876783,
+   "leak_uncovered": 0.273815720978657
   },
   "nemotron-pii-nemo+agent": {
-   "leak_covered": 0.31849135673127293,
-   "leak_uncovered": 0.27579162410623087
+   "leak_covered": 0.3188067444876783,
+   "leak_uncovered": 0.2743362831858407
   },
   "nemotron-pii-nemo@default": {
-   "leak_covered": 0.44787847040335255,
-   "leak_uncovered": 0.37895812053115424
+   "leak_covered": 0.4477302204928664,
+   "leak_uncovered": 0.37792816241540866
   },
   "nemotron-pii-nemo@default+agent": {
-   "leak_covered": 0.44787847040335255,
-   "leak_uncovered": 0.3794688457609806
+   "leak_covered": 0.4477302204928664,
+   "leak_uncovered": 0.3784487246225924
   },
   "nemotron-pii-raw": {
-   "leak_covered": 0.35830277632268204,
-   "leak_uncovered": 0.2548518896833504
+   "leak_covered": 0.35590142671854735,
+   "leak_uncovered": 0.2576782925559604
   },
   "nemotron-pii-raw+agent": {
-   "leak_covered": 0.35830277632268204,
-   "leak_uncovered": 0.2553626149131767
+   "leak_covered": 0.35590142671854735,
+   "leak_uncovered": 0.2581988547631442
   },
   "nemotron-pii-raw@default": {
-   "leak_covered": 0.43713986380303826,
-   "leak_uncovered": 0.34882533197139937
+   "leak_covered": 0.43605706874189365,
+   "leak_uncovered": 0.3492972410203019
   },
   "nemotron-pii-raw@default+agent": {
-   "leak_covered": 0.43713986380303826,
-   "leak_uncovered": 0.34933605720122574
+   "leak_covered": 0.43605706874189365,
+   "leak_uncovered": 0.3498178032274857
   },
   "nullpii-default": {
-   "leak_covered": 0.002357255107386066,
-   "leak_uncovered": 0.22420837589376916
+   "leak_covered": 0.0020752269779507134,
+   "leak_uncovered": 0.22748568453930246
   },
   "nullpii-default+agent": {
-   "leak_covered": 0.002357255107386066,
-   "leak_uncovered": 0.22420837589376916
+   "leak_covered": 0.0020752269779507134,
+   "leak_uncovered": 0.22748568453930246
   },
   "nullpii-everything": {
-   "leak_covered": 0.0020953378732320588,
-   "leak_uncovered": 0.19816138917262513
+   "leak_covered": 0.0018158236057068742,
+   "leak_uncovered": 0.20093701197293076
   },
   "nullpii-everything+agent": {
-   "leak_covered": 0.0020953378732320588,
-   "leak_uncovered": 0.19918283963227784
+   "leak_covered": 0.0018158236057068742,
+   "leak_uncovered": 0.20197813638729828
   },
   "openai-privacy-filter": {
-   "leak_covered": 0.0322158198009429,
-   "leak_uncovered": 0.1787538304392237
+   "leak_covered": 0.031906614785992216,
+   "leak_uncovered": 0.18219677251431546
   },
   "openai-privacy-filter+agent": {
-   "leak_covered": 0.0322158198009429,
-   "leak_uncovered": 0.1787538304392237
+   "leak_covered": 0.031906614785992216,
+   "leak_uncovered": 0.18219677251431546
   },
   "openai-privacy-filter@default": {
-   "leak_covered": 0.0644316396018858,
-   "leak_uncovered": 0.27170582226762
+   "leak_covered": 0.0648508430609598,
+   "leak_uncovered": 0.27485684539302446
   },
   "openai-privacy-filter@default+agent": {
-   "leak_covered": 0.0644316396018858,
-   "leak_uncovered": 0.27170582226762
+   "leak_covered": 0.0648508430609598,
+   "leak_uncovered": 0.27485684539302446
   },
   "openmed-large": {
-   "leak_covered": 0.4036144578313253,
-   "leak_uncovered": 0.3748723186925434
+   "leak_covered": 0.4025940337224384,
+   "leak_uncovered": 0.37636647579385735
   },
   "openmed-large+agent": {
-   "leak_covered": 0.40466212676794133,
-   "leak_uncovered": 0.37640449438202245
+   "leak_covered": 0.40363164721141376,
+   "leak_uncovered": 0.37792816241540866
   },
   "openmed-large@default": {
-   "leak_covered": 0.7572027239392352,
-   "leak_uncovered": 0.8192032686414709
+   "leak_covered": 0.7543450064850843,
+   "leak_uncovered": 0.8261322228006247
   },
   "openmed-large@default+agent": {
-   "leak_covered": 0.7574646411733892,
-   "leak_uncovered": 0.8202247191011236
+   "leak_covered": 0.7546044098573281,
+   "leak_uncovered": 0.8271733472149921
   },
   "openmed-pf-multi-v2": {
-   "leak_covered": 0.3326348873755893,
-   "leak_uncovered": 0.4009193054136874
+   "leak_covered": 0.3304798962386511,
+   "leak_uncovered": 0.40655908381051536
   },
   "openmed-pf-multi-v2+agent": {
-   "leak_covered": 0.3326348873755893,
-   "leak_uncovered": 0.4014300306435138
+   "leak_covered": 0.3304798962386511,
+   "leak_uncovered": 0.40707964601769914
   },
   "openmed-pf-multi-v2@default": {
-   "leak_covered": 0.3816134101623887,
-   "leak_uncovered": 0.44177732379979573
+   "leak_covered": 0.37924773022049285,
+   "leak_uncovered": 0.44768349817803227
   },
   "openmed-pf-multi-v2@default+agent": {
-   "leak_covered": 0.3816134101623887,
-   "leak_uncovered": 0.44228804902962204
+   "leak_covered": 0.37924773022049285,
+   "leak_uncovered": 0.44820406038521604
   },
   "openmed-small": {
-   "leak_covered": 0.32634887375589317,
-   "leak_uncovered": 0.30337078651685395
+   "leak_covered": 0.3245136186770428,
+   "leak_uncovered": 0.30661114003123374
   },
   "openmed-small+agent": {
-   "leak_covered": 0.32661079099004714,
-   "leak_uncovered": 0.30388151174668027
+   "leak_covered": 0.32477302204928665,
+   "leak_uncovered": 0.3071317022384175
   },
   "openmed-small@default": {
-   "leak_covered": 0.5513357778941854,
-   "leak_uncovered": 0.618488253319714
+   "leak_covered": 0.5509727626459144,
+   "leak_uncovered": 0.6205101509630401
   },
   "openmed-small@default+agent": {
-   "leak_covered": 0.5515976951283394,
-   "leak_uncovered": 0.6189989785495403
+   "leak_covered": 0.5512321660181583,
+   "leak_uncovered": 0.6210307131702238
   },
   "pii-identifier": {
-   "leak_covered": 0.3140387637506548,
-   "leak_uncovered": 0.491317671092952
+   "leak_covered": 0.3120622568093385,
+   "leak_uncovered": 0.4986985944820406
   },
   "pii-identifier+agent": {
-   "leak_covered": 0.3140387637506548,
-   "leak_uncovered": 0.49182839632277836
+   "leak_covered": 0.3120622568093385,
+   "leak_uncovered": 0.49921915668922434
   },
   "pii-identifier@default": {
-   "leak_covered": 0.7302252488213724,
-   "leak_uncovered": 0.8386108273748724
+   "leak_covered": 0.7315175097276264,
+   "leak_uncovered": 0.8381051535658511
   },
   "pii-identifier@default+agent": {
-   "leak_covered": 0.7302252488213724,
-   "leak_uncovered": 0.8391215526046987
+   "leak_covered": 0.7315175097276264,
+   "leak_uncovered": 0.8386257157730349
   },
   "piiranha": {
-   "leak_covered": 0.929806181246726,
-   "leak_uncovered": 0.9106230847803881
+   "leak_covered": 0.9302204928664073,
+   "leak_uncovered": 0.9094221759500261
   },
   "piiranha+agent": {
-   "leak_covered": 0.929806181246726,
-   "leak_uncovered": 0.9106230847803881
+   "leak_covered": 0.9302204928664073,
+   "leak_uncovered": 0.9094221759500261
   },
   "piiranha@default": {
-   "leak_covered": 0.9910948140387638,
-   "leak_uncovered": 0.9897854954034729
+   "leak_covered": 0.9909208819714657,
+   "leak_uncovered": 0.9901093180635085
   },
   "piiranha@default+agent": {
-   "leak_covered": 0.9910948140387638,
-   "leak_uncovered": 0.9897854954034729
+   "leak_covered": 0.9909208819714657,
+   "leak_uncovered": 0.9901093180635085
   },
   "presidio": {
-   "leak_covered": 0.6980094290204295,
-   "leak_uncovered": 0.9525025536261491
+   "leak_covered": 0.7003891050583657,
+   "leak_uncovered": 0.9526288391462779
   },
   "presidio+agent": {
-   "leak_covered": 0.7024620220010477,
-   "leak_uncovered": 0.9622063329928499
+   "leak_covered": 0.7047989623865111,
+   "leak_uncovered": 0.9625195210827694
   },
   "presidio@default": {
-   "leak_covered": 0.6870089051859612,
-   "leak_uncovered": 0.9376915219611849
+   "leak_covered": 0.6894941634241245,
+   "leak_uncovered": 0.937532535137949
   },
   "presidio@default+agent": {
-   "leak_covered": 0.6914614981665793,
-   "leak_uncovered": 0.9468845760980592
+   "leak_covered": 0.6939040207522698,
+   "leak_uncovered": 0.9469026548672567
   },
   "rizzo-pii": {
-   "leak_covered": 0.15479308538501835,
-   "leak_uncovered": 0.27425944841675176
+   "leak_covered": 0.1535667963683528,
+   "leak_uncovered": 0.27902134305049453
   },
   "rizzo-pii+agent": {
-   "leak_covered": 0.15479308538501835,
-   "leak_uncovered": 0.27477017364657813
+   "leak_covered": 0.1535667963683528,
+   "leak_uncovered": 0.2795419052576783
   },
   "rizzo-pii@default": {
-   "leak_covered": 0.677841801990571,
-   "leak_uncovered": 0.8912155260469867
+   "leak_covered": 0.6780804150453956,
+   "leak_uncovered": 0.8948464341488808
   },
   "rizzo-pii@default+agent": {
-   "leak_covered": 0.677841801990571,
-   "leak_uncovered": 0.891726251276813
+   "leak_covered": 0.6780804150453956,
+   "leak_uncovered": 0.8953669963560645
   }
  },
- "uncovered": 1958
+ "uncovered": 1921
 }

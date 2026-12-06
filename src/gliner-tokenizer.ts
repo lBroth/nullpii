@@ -1,13 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Word splitting ported from the GLiNER library (Apache-2.0); see NOTICE.
 
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Tokenizer } from 'tokenizers';
 import { TOKENIZER_FILE } from './defaults.js';
 import { ModelNotFoundError } from './errors.js';
 import { logf } from './log.js';
 import { fileExists } from './paths.js';
+import type { RuntimeOverrides, TextTokenizer } from './types/config.js';
 import { MAX_SEQUENCE_LENGTH } from './types/constants.js';
+
+/** Builds the tokenizer from `tokenizer.json` (see `RuntimeOverrides.tokenizer`). */
+export type TokenizerFactory = NonNullable<RuntimeOverrides['tokenizer']>;
+
+/** `tokenizer_config.json`, read for a factory that wants it. */
+const TOKENIZER_CONFIG_FILE = 'tokenizer_config.json';
 
 const LOG_SCOPE = 'nullpii:gliner-tokenizer';
 
@@ -85,7 +92,7 @@ export interface GlinerEncodeResult {
  *   - `text_lengths` = `result.numWords`.
  *   - `span_idx` / `span_mask` are built downstream in `gliner-spans.ts`.
  */
-function firstTokenId(tok: Tokenizer, names: readonly string[]): number | null {
+function firstTokenId(tok: TextTokenizer, names: readonly string[]): number | null {
   for (const name of names) {
     const id = tok.tokenToId(name);
     if (id !== null && id !== undefined) return id;
@@ -93,32 +100,59 @@ function firstTokenId(tok: Tokenizer, names: readonly string[]): number | null {
   return null;
 }
 
+/** The default: Hugging Face's `tokenizers` Node binding (native), imported
+ * only when no other factory is given, so a host without native addons never
+ * loads it. */
+async function nativeTokenizer(path: string, maxSequenceLength: number): Promise<TextTokenizer> {
+  const { Tokenizer } = await import('tokenizers');
+  const t = Tokenizer.fromFile(path);
+  // GLiNER ships `<<ENT>>` and `<<SEP>>` as added tokens in
+  // `tokenizer.json` already, but registering them again is a no-op
+  // and protects us against repos that strip the added_tokens block.
+  t.addSpecialTokens([ENT_TOKEN, SEP_TOKEN]);
+  t.setTruncation(maxSequenceLength);
+  return {
+    tokenToId: (token) => t.tokenToId(token),
+    encodeIds: async (text) => (await t.encode(text, null, { addSpecialTokens: false })).getIds(),
+  };
+}
+
 export class GlinerTokenizer {
-  private impl: Tokenizer | null = null;
+  private impl: Promise<TextTokenizer> | null = null;
 
   constructor(
     private readonly modelDir: string,
     private readonly maxSequenceLength: number = DEFAULT_MAX_SEQUENCE_LENGTH,
+    private readonly factory?: TokenizerFactory,
   ) {}
 
   /** Load the tokenizer now, as the first `encode()` would: a caller that
    * warms the model up before any request (a server) finishes before the
-   * first call, or surfaces the failure then, not mid-request. */
-  async load(): Promise<Tokenizer> {
-    if (this.impl !== null) return this.impl;
+   * first call, or surfaces the failure then, not mid-request. A failed
+   * load is forgotten, so the next call retries. */
+  load(): Promise<TextTokenizer> {
+    if (this.impl === null) {
+      this.impl = this.loadOnce().catch((err: unknown) => {
+        this.impl = null;
+        throw err;
+      });
+    }
+    return this.impl;
+  }
+
+  private async loadOnce(): Promise<TextTokenizer> {
     const path = join(this.modelDir, TOKENIZER_FILE);
     if (!(await fileExists(path))) {
       throw new ModelNotFoundError(path);
     }
     logf(LOG_SCOPE, 'load', { path, maxLen: this.maxSequenceLength });
-    const t = Tokenizer.fromFile(path);
-    // GLiNER ships `<<ENT>>` and `<<SEP>>` as added tokens in
-    // `tokenizer.json` already, but registering them again is a no-op
-    // and protects us against repos that strip the added_tokens block.
-    t.addSpecialTokens([ENT_TOKEN, SEP_TOKEN]);
-    t.setTruncation(this.maxSequenceLength);
-    this.impl = t;
-    return t;
+    if (this.factory === undefined) return nativeTokenizer(path, this.maxSequenceLength);
+    const configPath = join(this.modelDir, TOKENIZER_CONFIG_FILE);
+    const [json, config] = await Promise.all([
+      readFile(path, 'utf8'),
+      (await fileExists(configPath)) ? readFile(configPath, 'utf8') : Promise.resolve(null),
+    ]);
+    return this.factory(json, config);
   }
 
   /** Encode `text` for a given label set. The label list determines
@@ -142,8 +176,8 @@ export class GlinerTokenizer {
     // the encoder is unusable — fail loud.
     const clsId = firstTokenId(tok, CLS_TOKEN_CANDIDATES);
     const sepId = firstTokenId(tok, SEP_TOKEN_CANDIDATES);
-    const entId = tok.tokenToId(ENT_TOKEN);
-    const sepGlinerId = tok.tokenToId(SEP_TOKEN);
+    const entId = firstTokenId(tok, [ENT_TOKEN]);
+    const sepGlinerId = firstTokenId(tok, [SEP_TOKEN]);
     if (clsId === null || sepId === null || entId === null || sepGlinerId === null) {
       throw new Error(
         `gliner-tokenizer: missing special token id (CLS=${clsId}, SEP=${sepId}, ENT=${entId}, GLINER_SEP=${sepGlinerId})`,
@@ -162,8 +196,7 @@ export class GlinerTokenizer {
     for (const lab of labels) {
       ids.push(entId);
       wordsMaskArr.push(0);
-      const labEnc = await tok.encode(lab, null, { addSpecialTokens: false });
-      for (const subId of labEnc.getIds()) {
+      for (const subId of await tok.encodeIds(lab)) {
         ids.push(subId);
         wordsMaskArr.push(0);
       }
@@ -185,8 +218,7 @@ export class GlinerTokenizer {
       }
       const w = words[wi];
       if (w === undefined) continue;
-      const wordEnc = await tok.encode(w.text, null, { addSpecialTokens: false });
-      const subIds = wordEnc.getIds();
+      const subIds = await tok.encodeIds(w.text);
       // Snapshot lengths so we can roll back this word's partial subwords
       // if the limit is hit mid-word. Otherwise `words_mask` keeps a
       // `wi+1` value for a word that `numTextWords` does not count,

@@ -660,10 +660,14 @@ export class NullPii {
       ...(this.config.interOpNumThreads !== undefined && {
         interOpNumThreads: this.config.interOpNumThreads,
       }),
+      ...(this.config.runtime?.onnxRuntime !== undefined && {
+        ortLoader: this.config.runtime.onnxRuntime,
+      }),
     });
     this.tokenizer = new GlinerTokenizer(
       this.modelDir,
       this.config.maxSequenceLength ?? DEFAULT_MAX_SEQUENCE_LENGTH,
+      this.config.runtime?.tokenizer,
     );
     logf(LOG_SCOPE, 'init', { modelDir: this.modelDir });
   }

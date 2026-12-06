@@ -38,8 +38,9 @@ export interface BackendOptions {
   readonly intraOpNumThreads?: number;
   /** ORT inter-op thread count. `0` (default) = ORT picks based on host. */
   readonly interOpNumThreads?: number;
-  /** Override the runtime ORT loader. Test-only — production code leaves
-   * this undefined and `loadOrt()` dynamically imports `onnxruntime-node`. */
+  /** Loads the ORT module. Default: `loadOrt()`, which imports
+   * `onnxruntime-node`; `NullPiiConfig.runtime.onnxRuntime` replaces it (with
+   * `onnxruntime-web`, say), and tests pass a stub. */
   readonly ortLoader?: () => Promise<typeof import('onnxruntime-node')>;
 }
 

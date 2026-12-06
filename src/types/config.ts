@@ -11,6 +11,34 @@ export type BackendName = 'cpu' | 'mps' | 'cuda' | 'auto';
  * ships it, and fp32 everywhere else. */
 export type ModelVariant = 'fp32' | 'fp16' | 'auto';
 
+/** The ONNX Runtime module nullpii runs the model with: `onnxruntime-node`, or a
+ * module with the same API such as `onnxruntime-web`. */
+export type OnnxRuntimeModule = typeof import('onnxruntime-node');
+
+/** A subword tokenizer built from the model's `tokenizer.json`. */
+export interface TextTokenizer {
+  /** The id of `token` in the vocabulary, or `null`/`undefined` when it has none. */
+  tokenToId(token: string): number | null | undefined;
+  /** The subword ids of `text`, without the sequence's special tokens. */
+  encodeIds(text: string): readonly number[] | Promise<readonly number[]>;
+}
+
+/** Replacements for the two native pieces nullpii loads, for hosts that cannot
+ * load a native addon (Atlassian Forge, a browser bundle). Each one must give
+ * the same ids and scores as the native default for the results to match. */
+export interface RuntimeOverrides {
+  /** Loads the ONNX Runtime module, e.g. `() => import('onnxruntime-web')`.
+   * Default: `onnxruntime-node`. */
+  readonly onnxRuntime?: () => Promise<OnnxRuntimeModule>;
+  /** Builds the tokenizer from the text of the model's `tokenizer.json` and,
+   * when the model has one, `tokenizer_config.json`. Default: Hugging Face's
+   * `tokenizers` Node binding. */
+  readonly tokenizer?: (
+    tokenizerJson: string,
+    tokenizerConfigJson: string | null,
+  ) => TextTokenizer | Promise<TextTokenizer>;
+}
+
 /** User-facing configuration for the public `nullpii` API. Every field optional. */
 export interface NullPiiConfig {
   /** Local directory holding the fetched model artifacts (`model.onnx`,
@@ -76,6 +104,8 @@ export interface NullPiiConfig {
   readonly intraOpNumThreads?: number;
   /** Number of inter-op threads. Rarely useful for span NER; default `0`. */
   readonly interOpNumThreads?: number;
+  /** Replace the native ONNX Runtime and tokenizer (see {@link RuntimeOverrides}). */
+  readonly runtime?: RuntimeOverrides;
   /** Timeout for first-time model download. */
   readonly downloadTimeoutMs?: number;
   /** Recognizer set to register at construction.

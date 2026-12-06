@@ -509,6 +509,25 @@ describe('runRecognizers', () => {
       expect(run(`ftp://app:${password}@files.example/inbox@2024`)).toEqual([password]);
     });
 
+    it('masks a userinfo password with an unencoded # or ?, and no query after a host', async () => {
+      const run = await only('core:url-userinfo-password');
+      const hash = ['Tr0ub', '4dor#', '3Fake'].join('');
+      const question = ['abc', '?', '123xyz'].join('');
+      const both = ['S3cr', '#t?', 'Pw'].join('');
+      expect(run(`DATABASE_URL=postgres://u:${hash}@db/app`)).toEqual([hash]);
+      expect(run(`mysql://root:${question}@localhost/db`)).toEqual([question]);
+      expect(run(`redis://:${both}@cache:6379`)).toEqual([both]);
+      expect(run(`postgres://u:${hash}@db.example?to=ops@team.example`)).toEqual([hash]);
+      for (const url of [
+        'https://host.example/p?email=a@b.example',
+        'https://host.example:8080?email=a@b.example',
+        'https://host.example:8443#frag@x.example',
+        'https://user@host.example?x=y:z@w.example',
+      ]) {
+        expect(run(url), url).toEqual([]);
+      }
+    });
+
     it('leaves a userinfo password that is a reference or a mask readable', async () => {
       const run = await only('core:url-userinfo-password');
       for (const url of [

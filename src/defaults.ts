@@ -453,13 +453,15 @@ export const DEFAULT_RECOGNIZERS: readonly Recognizer[] = [
   // the password only, so the rest of the URL stays readable. A
   // reference, a mask or a stand-in (`${DB_PASSWORD}`, `%(password)s`,
   // `****`, `password`, `changeme`) is left alone. `core:url` covers
-  // http(s) URLs whole. The userinfo ends at the last `@` before the end
-  // of the authority (`/`, `?`, `#`), as URL parsers read it, so an
-  // unencoded `@` in the password (`app:p@ss@db`) is masked with it.
+  // http(s) URLs whole. The password runs to the first `@` after which a
+  // host runs to the end of the authority (`/`, `?`, `#`, a blank or the
+  // end), so an unencoded `@`, `?` or `#` in it (`app:p@ss#1@db`) is
+  // masked with it, and an `@` in a query after the host
+  // (`u:pw@host?to=a@b`) is not taken for the userinfo's.
   {
     id: 'core:url-userinfo-password',
     pattern:
-      /(?<=\b[A-Za-z][A-Za-z0-9+.\-]{1,30}:\/\/[^\s:/@"'<>{}]{0,128}:)[^\s/?#"'<>{}]{1,256}(?=@[A-Za-z0-9\[])/g,
+      /(?<=\b[A-Za-z][A-Za-z0-9+.\-]{1,30}:\/\/[^\s:/?#@"'<>{}]{0,128}:)[^\s/"'<>{}]{1,256}?(?=@[A-Za-z0-9\[][^\s/?#@"'<>{}]{0,255}(?:[\s/?#"'<>{}]|$))/g,
     label: 'secret',
     confidence: 0.95,
     validate: userinfoPasswordLiteral,

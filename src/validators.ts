@@ -483,12 +483,17 @@ function hasControlChar(s: string): boolean {
 /** A template or format reference standing for the password
  * (`${DB_PASSWORD}`, `$PASS`, `%(password)s`). */
 const USERINFO_PASSWORD_REFERENCE = /^(?:\$|%\()/;
+/** A port followed by a query or a fragment (`host:8080?to=a@b`): the
+ * authority of a URL with no userinfo, not a password. */
+const PORT_THEN_QUERY = /^\d{1,5}[?#]/;
 
 /** True when the password in a URL's userinfo is a literal, not a
  * reference to one, a mask, a placeholder or a stand-in word
- * (`stand-in-values.ts`): what `core:url-userinfo-password` keeps. */
+ * (`stand-in-values.ts`), nor a port and a query: what
+ * `core:url-userinfo-password` keeps. */
 export function userinfoPasswordLiteral(value: string): boolean {
-  return !USERINFO_PASSWORD_REFERENCE.test(value) && !isStandInValue(value);
+  if (USERINFO_PASSWORD_REFERENCE.test(value) || PORT_THEN_QUERY.test(value)) return false;
+  return !isStandInValue(value);
 }
 
 const ASCII_LETTER = /[A-Za-z]/;

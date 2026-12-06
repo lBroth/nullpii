@@ -423,6 +423,13 @@ describe('runRecognizers', () => {
       expect(run(`${body}\nAb1/cd\n[log truncated]`)).toEqual([body]);
       const flat = [head, pemLine, pemLine].join(' ');
       expect(run(`${flat} v2 is the key`)).toEqual([flat]);
+      // Nor a word on the line of a flattened key, at the edge of the text too.
+      for (const word of ['ok', 'v2', 'ok\n']) {
+        expect(run(`${flat} ${word}`), word).toEqual([flat]);
+      }
+      const flatTail = [pemLine, pemLine, foot].join(' ');
+      expect(run(`ok ${flatTail}`)).toEqual([flatTail]);
+      expect(run(`${[head, pemLine, 'Ab3', foot].join(' ')}`).length).toBe(0);
       const tail = [pemLine, foot].join('\n');
       expect(run(`Build OK\nDone\n${tail}`)).toEqual([tail]);
       expect(run(`ls -la\nv2\n${tail}`)).toEqual([tail]);

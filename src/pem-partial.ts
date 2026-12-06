@@ -64,6 +64,10 @@ const ESCAPED_CRLF = '\\r\\n';
 const SPACE = ' ';
 
 type Separator = 'newline' | 'escaped' | 'space';
+/** The separator of a key flattened onto one line: a short run there
+ * shares its line with the key or with text, so only a marker next to
+ * it makes it the key's. */
+const FLATTENED: Separator = 'space';
 
 /** What a forward or backward walk found: where the body starts and
  * ends, and whether it is a block the full-block recognizer matches. */
@@ -211,6 +215,7 @@ function isLastPiece(
   const end = from + run.length;
   if (run.length === 0) return false;
   if (trailerAt(text, end, kind, trailer)) return true;
+  if (kind === FLATTENED) return false;
   if (onlyBlanksAfter(text, end)) return true;
   const edge =
     STRING_QUOTES.includes(text.charAt(end)) || endsIndentedBlock(text, end, depth, kind);
@@ -232,9 +237,10 @@ function isFirstPiece(
   header: string,
 ): boolean {
   const lineStart = text.endsWith(depth, start) ? start - depth.length : start;
-  if (onlyBlanksBefore(text, lineStart)) return true;
   const sep = separatorBefore(text, lineStart, kind);
   if (sep > 0 && text.endsWith(header, lineStart - sep)) return true;
+  if (kind === FLATTENED) return false;
+  if (onlyBlanksBefore(text, lineStart)) return true;
   const edge =
     STRING_QUOTES.includes(text.charAt(start - 1)) ||
     (lineStart < start && startsIndentedBlock(text, lineStart - sep, depth, kind, sep));
@@ -247,11 +253,12 @@ function isFirstPiece(
  * `+` or `/`, and stands where the string or the indented block holding
  * the key ends (`…\\nAb3"`, a YAML block scalar). A short line among
  * other lines of the same indentation (`EOF2` after a heredoc, `v2`
- * before a block, a word after a key flattened onto one line) stays
- * readable: nothing tells it from text. At the very start or end of the
- * text, blanks and line breaks aside (a final newline), any piece is
- * taken. Without these, up to {@link MIN_LINE_CHARS}
- * − 1 characters of key were left in clear.
+ * before a block) stays readable: nothing tells it from text. At the
+ * very start or end of the text, blanks and line breaks aside (a final
+ * newline), any piece on a line of its own is taken. A word after a key
+ * flattened onto one line is never taken, at the edge of the text too:
+ * it shares its line with the key. Without these, up to
+ * {@link MIN_LINE_CHARS} − 1 characters of key were left in clear.
  */
 function isCutOffPiece(run: string): boolean {
   return NON_LETTER_BASE64.test(run);

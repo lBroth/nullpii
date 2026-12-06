@@ -401,7 +401,7 @@ describe('runRecognizers', () => {
       expect(run(`key: |\n${yamlEnd}\nnext: x`)).toEqual([yamlEnd.trimStart()]);
       // Header cut off: the first piece starts the text, the string or the
       // indented block holding the key.
-      for (const piece of ['w9', 'qQQQQQQQQQQQQQQ', '+b/']) {
+      for (const piece of ['w9X', 'qQQQQQQQQQQQQQQ', '+b/']) {
         const block = [piece, pemLine, foot].join('\n');
         expect(run(block), piece).toEqual([block]);
       }
@@ -435,6 +435,10 @@ describe('runRecognizers', () => {
       expect(run(`ls -la\nv2\n${tail}`)).toEqual([tail]);
       // At the edge of the text, a word of one case is text too.
       expect(run(`done\n${tail}`)).toEqual([tail]);
+      // A version tag, or a piece of one or two characters, is text there too.
+      for (const word of ['v2', 'v1.2', 'V10', '12', 'ok']) {
+        expect(run(`${word}\n${tail}`), word).toEqual([tail]);
+      }
       expect(run(`${body}\ndone\n`)).toEqual([body]);
       expect(run(`${body}\nEOF`)).toEqual([body]);
       expect(run(`at 10:00:01\n${tail}`)).toEqual([tail]);

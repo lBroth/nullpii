@@ -35,6 +35,8 @@ const ADVERSARIAL_UNITS = [
   'password',
   'password=',
   'password ',
+  'password="\\',
+  'password="\\"a',
   'a_',
   'token: ',
 ];

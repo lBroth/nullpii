@@ -203,7 +203,7 @@ describe('core:password-field and core:token-field', () => {
     }
   });
 
-  it('mask a quoted value whole, up to its closing quote, punctuation included', () => {
+  it('mask a quoted value whole, up to its closing quote, punctuation and escaped quotes included', () => {
     const punctuated = ['Fake', '&pw#', '3;x,y)z}', ']<>'].join('');
     const shortHead = ['ab', '&', 'cdefghij'].join('');
     const cases: [string, string][] = [
@@ -212,6 +212,9 @@ describe('core:password-field and core:token-field', () => {
       [`$config['smtp_pass'] = '${punctuated}';`, punctuated],
       [`const dbPassword = \`${shortHead}\`;`, shortHead],
       [`"client_secret": "${token}&x#1"`, `${token}&x#1`],
+      // An escaped quote does not close the value.
+      [`{"password":"Xy9Kq2\\"rest#zz"}`, 'Xy9Kq2\\"rest#zz'],
+      [`password='Xy9\\'Kq2#z'`, "Xy9\\'Kq2#z"],
     ];
     for (const [text, value] of cases) {
       expect(masked(text), text).toEqual([value]);

@@ -51,6 +51,11 @@ const MAX_VALUE_CHARS = 256;
 const UNQUOTED_VALUE_CHARS = '[^\\s"\'`,;&#)}\\]<>]';
 /** The quotes a value is written between, each with the name of the
  * pattern's group that holds a value between two of them. */
+/** A backslash and the character it escapes, such as `\"` in a JSON
+ * string: inside a quoted value, an escaped quote does not close it.
+ * A backslash cannot start a plain character, so each step of a value
+ * has one reading and the match stays linear. */
+const ESCAPED_CHAR = '\\\\\\S';
 const QUOTED_VALUES = [
   { quote: '"', group: 'dq' },
   { quote: "'", group: 'sq' },
@@ -61,7 +66,7 @@ const QUOTED_VALUES = [
  * to the closing one, blanks excepted (a quoted text with blanks is a
  * sentence or a message, and falls back to the unquoted reading). */
 function quotedValueSource(quote: string, group: string): string {
-  return `${quote}(?<${group}>[^${quote}\\s]{1,${MAX_VALUE_CHARS}})${quote}`;
+  return `${quote}(?<${group}>(?:[^${quote}\\\\\\s]|${ESCAPED_CHAR}){1,${MAX_VALUE_CHARS}})${quote}`;
 }
 
 /**

@@ -10,6 +10,7 @@ import {
   namesPasswordUiAction,
 } from './credential-keys.js';
 import { isStandInValue } from './stand-in-values.js';
+import { isCharAt } from './text-edges.js';
 import type { RecognizerSpan } from './types/index.js';
 
 /**
@@ -234,15 +235,31 @@ const UI_STATE_WORDS: ReadonlySet<string> = new Set([
   '1',
 ]);
 const QUOTES = '"\'`';
-const BLANKS = ' \t';
+/** Longest caption read after an interface-action key. */
+const MAX_CAPTION_CHARS = 128;
+/** A caption: two words or more of letters only, any script, apart by
+ * blanks, the last one may end in `?`, `.` or `!` (`Change password`,
+ * `Forgot your password?`). A word with a digit or a symbol
+ * (`Tr0ub4dor3x horse`), one word alone, or a blank before the closing
+ * quote is not one. */
+const CAPTION = /^\p{L}+(?:[ \t]+\p{L}+)+[?.!]?$/u;
 
 /** True when `value`, at `start` after an interface-action key, cannot
- * be a password: a state word, or the first word of a quoted text with
- * blanks (`"Change password"`, a caption). Anything else is masked. */
+ * be a password: a state word, or the first word of a quoted caption
+ * (`"Change password"`). Anything else is masked. */
 function readsAsInterfaceValue(text: string, start: number, value: string): boolean {
   if (UI_STATE_WORDS.has(value.toLowerCase())) return true;
-  const end = start + value.length;
-  return QUOTES.includes(text.charAt(start - 1)) && BLANKS.includes(text.charAt(end));
+  return isQuotedCaption(text, start);
+}
+
+/** True when a quote opens right before `start` and closes, within
+ * {@link MAX_CAPTION_CHARS}, on a {@link CAPTION}. */
+function isQuotedCaption(text: string, start: number): boolean {
+  if (!isCharAt(text, start - 1, QUOTES)) return false;
+  const quote = text.charAt(start - 1);
+  const window = text.slice(start, start + MAX_CAPTION_CHARS + 1);
+  const close = window.indexOf(quote);
+  return close > 0 && CAPTION.test(window.slice(0, close));
 }
 
 /** The value a match of {@link fieldPattern} took, and the length of

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { mayBeCutPiece, onlyBlanksAfter, onlyBlanksBefore } from './text-edges.js';
+import { isCharAt, mayBeCutPiece, onlyBlanksAfter, onlyBlanksBefore } from './text-edges.js';
 import type { RecognizerSpan } from './types/index.js';
 
 /**
@@ -217,8 +217,7 @@ function isLastPiece(
   if (trailerAt(text, end, kind, trailer)) return true;
   if (kind === FLATTENED) return false;
   if (onlyBlanksAfter(text, end)) return mayBeCutPiece(run);
-  const edge =
-    STRING_QUOTES.includes(text.charAt(end)) || endsIndentedBlock(text, end, depth, kind);
+  const edge = isCharAt(text, end, STRING_QUOTES) || endsIndentedBlock(text, end, depth, kind);
   return edge && isCutOffPiece(run);
 }
 
@@ -242,7 +241,7 @@ function isFirstPiece(
   if (kind === FLATTENED) return false;
   if (onlyBlanksBefore(text, lineStart)) return mayBeCutPiece(run);
   const edge =
-    STRING_QUOTES.includes(text.charAt(start - 1)) ||
+    isCharAt(text, start - 1, STRING_QUOTES) ||
     (lineStart < start && startsIndentedBlock(text, lineStart - sep, depth, kind, sep));
   return edge && isCutOffPiece(run);
 }

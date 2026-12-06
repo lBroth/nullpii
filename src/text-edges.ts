@@ -53,3 +53,16 @@ export function mayBeCutPiece(run: string): boolean {
   if (run.length < MIN_EDGE_PIECE_CHARS || VERSION_TAG.test(run)) return false;
   return NON_LETTER_BASE64.test(run) || (LOWER.test(run) && UPPER.test(run));
 }
+
+/**
+ * True when `text` has a character at `i` and it is one of `chars`.
+ * `chars.includes(text.charAt(i))` is true out of range, where `charAt`
+ * gives `''`, which every string includes.
+ *
+ * @param text - the text being scanned
+ * @param i - the index to read, possibly out of range
+ * @param chars - the characters looked for
+ */
+export function isCharAt(text: string, i: number, chars: string): boolean {
+  return i >= 0 && i < text.length && chars.includes(text.charAt(i));
+}

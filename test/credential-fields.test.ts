@@ -331,6 +331,21 @@ describe('core:password-field and core:token-field', () => {
       expect(masked(text), text).toEqual([password]);
     }
     expect(masked('resetpassword: Resetting')).toEqual(['Resetting']);
+    // An unclosed quote, a password with blanks, a blank before the closing
+    // quote: not a caption.
+    const pw = ['Xy9Kq2', 'Lm'].join('');
+    for (const text of [
+      `RESET_PASSWORD="${pw}`,
+      `reset_password: '${pw}`,
+      `change_password = "${pw}`,
+      `RESET_PASSWORD="${pw}! now"`,
+      `change_password: "${pw} horse battery"`,
+      `forgot_password='${pw} '`,
+      `change_password: "Change ${pw}"`,
+    ]) {
+      expect(masked(text), text).toHaveLength(1);
+    }
+    expect(masked('reset_password: "Réinitialiser le mot"')).toEqual([]);
     for (const text of [`newpassword=${password}`, `new_password: ${password}`]) {
       expect(masked(text), text).toEqual([password]);
     }

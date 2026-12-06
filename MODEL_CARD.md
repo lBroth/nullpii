@@ -68,8 +68,8 @@ These numbers are for nullpii as a whole: this model plus the recognizers and fi
 ![Agent traffic: leak rate and keep rate per tool](https://raw.githubusercontent.com/lBroth/nullpii/main/assets/readme/ab1-agent-traffic.svg)
 
 <!-- card-ab1:begin -->
-- **Coding-agent traffic (AB-1, 966 documents):** nullpii lets 9.0% of the values that must be hidden through, and keeps 85.4% of the values that must stay readable. Only rizzo-pii lets fewer through (8.1%), and it keeps 44.5% readable.
-- **Weak spots:** person names (24% let through; 11 of the 15 other tools let fewer through) and URLs (31%). On secrets alone, nullpii does not lead: no other tool lets fewer GitHub-issue secrets through (7.8%); on CredData nullpii lets 17.5% through, most of it UUIDs that CredData counts as credentials and nullpii keeps readable as ids (4.8% without them), and 3 of the 15 other tools let fewer through there.
+- **Coding-agent traffic (AB-1, 966 documents):** nullpii lets 8.9% of the values that must be hidden through, and keeps 85.4% of the values that must stay readable. Only rizzo-pii lets fewer through (8.1%), and it keeps 44.5% readable.
+- **Weak spots:** person names (24% let through; 11 of the 15 other tools let fewer through) and URLs (31%). On secrets alone, nullpii does not lead: no other tool lets fewer GitHub-issue secrets through (7.7%); on CredData nullpii lets 17.5% through, most of it UUIDs that CredData counts as credentials and nullpii keeps readable as ids (4.8% without them), and 3 of the 15 other tools let fewer through there.
 <!-- card-ab1:end -->
 
 ![Documents: macro char-F2 per tool](https://raw.githubusercontent.com/lBroth/nullpii/main/assets/readme/r3-documents.svg)
@@ -96,7 +96,7 @@ No benchmark set nullpii reports on was used for training, and neither were data
 ## Limits
 
 <!-- card-limits:begin -->
-- It misses some values: 9.0% of those that must be hidden on coding-agent traffic (AB-1). Do not make it your only privacy control.
+- It misses some values: 8.9% of those that must be hidden on coding-agent traffic (AB-1). Do not make it your only privacy control.
 - The fine-tuning text is mostly English. The base model covers six languages.
 - It finds what is written out. It does not infer facts, such as a health condition, from indirect wording.
 - nullpii replaces values with placeholders that it can reverse. This is pseudonymisation, not anonymisation, and not a compliance certification.

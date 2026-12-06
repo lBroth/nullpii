@@ -197,6 +197,28 @@ describe('core:password-field and core:token-field', () => {
     }
   });
 
+  it('mask a password that only ends in a credential word, or holds other words', () => {
+    for (const value of [
+      'mymonkey',
+      'mywhiskey',
+      'TheBypass',
+      'my1990pass',
+      'somekey',
+      'my-old-pass',
+    ]) {
+      expect(masked(`password: ${value}`), value).toEqual([value]);
+    }
+    for (const value of [
+      'mypassword',
+      'YOUR_PASSWORD',
+      'the_secret_here',
+      'your-own-secret',
+      'your_token_goes_here',
+    ]) {
+      expect(masked(`password: ${value}`), value).toEqual([]);
+    }
+  });
+
   it('mask the value after a lower-case key run together', () => {
     for (const text of [`adminpassword=${password}`, `dbpassword: ${password}`]) {
       expect(masked(text), text).toEqual([password]);

@@ -161,19 +161,27 @@ const AWS_ACCOUNT = '\\d{12}';
 const AWS_ARN = new RegExp(
   `^arn:${AWS_PARTITION}:(?:s3:::[\\w.-]{3,63}(?:/\\S*)?|[a-z0-9-]{2,32}:(?:${AWS_REGION})?:${AWS_ACCOUNT}:[\\w./:+=@,*-]+)$`,
 );
+
+/** True when `value`, after a key of kind `kind`, names where a secret
+ * lives (a Google Secret Manager name, an AWS ARN), not the secret.
+ * Never after a password key: a password may be written in that shape
+ * (`projects/p/secrets/Hunter22`). */
+function namesSecretResource(kind: CredentialValue, value: string): boolean {
+  if (kind === 'password') return false;
+  return GOOGLE_SECRET_NAME.test(value) || AWS_ARN.test(value);
+}
 const LETTER = /[A-Za-z]/;
 const DIGIT = /\d/;
 /** Characters a key is written with. */
 const KEY_CHAR = /[A-Za-z0-9_.-]/;
 
 /** True when `value` is a literal, not a reference, call, placeholder,
- * type, path, URL, UUID or secret manager name. */
+ * type, path, URL or UUID. */
 export function isCredentialLiteral(value: string): boolean {
   if (NOT_LITERAL_START.test(value) || value.includes('(')) return false;
   if (DOTTED_REFERENCE.test(value) || SUBSCRIPT.test(value) || URL_SCHEME.test(value)) return false;
   if (ENV_LOOKUP.test(value) || ENV_NAME.test(value) || isCredentialVariable(value)) return false;
   if (isStandInValue(value) || UUID.test(value)) return false;
-  if (GOOGLE_SECRET_NAME.test(value) || AWS_ARN.test(value)) return false;
   return !isPathShaped(value);
 }
 
@@ -292,6 +300,7 @@ function valueSpan(
   const quoted = isCharAt(text, start - 1, QUOTES);
   if (!separatesKeyAndValue(sep, rawKey, value, quoted)) return null;
   if (!fitsValue(kind, value) || !isCredentialLiteral(value)) return null;
+  if (namesSecretResource(kind, value)) return null;
   if (endsInTokenOrSession(key) && ISO_TIMESTAMP.test(value)) return null;
   if (namesPasswordUiAction(key) && readsAsInterfaceValue(text, start, value)) return null;
   return { start, end: start + value.length };

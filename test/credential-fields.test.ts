@@ -520,6 +520,22 @@ describe('core:password-field and core:token-field', () => {
     ]) {
       expect(masked(`secret: ${value}`), value).toEqual([]);
     }
+    // After a password key a resource name may be the password itself.
+    const pw = ['Hunter', '22'].join('');
+    for (const value of [
+      `projects/p/secrets/${pw}`,
+      `projects/p/secrets/x/versions/${pw}`,
+      `arn:aws:iam::123456789012:role/${pw}`,
+    ]) {
+      for (const key of ['password', 'passwd', 'db_pass', 'pwd', 'passphrase']) {
+        const text = `"${key}": "${value}"`;
+        expect(masked(text), text).toEqual([value]);
+      }
+      for (const key of ['secret', 'api_token', 'access_key']) {
+        const text = `"${key}": "${value}"`;
+        expect(masked(text), text).toEqual([]);
+      }
+    }
   });
 
   it('leave keys that are not a credential, and values on the next line, readable', () => {

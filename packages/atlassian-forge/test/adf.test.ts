@@ -237,3 +237,22 @@ describe('links (R1)', () => {
     );
   });
 });
+
+describe('more attributes (nits 2, 3)', () => {
+  it('reads and redacts the alt text of an inline file', () => {
+    const file = (alt: string): AdfNode => ({
+      type: 'mediaInline',
+      attrs: { id: 'f1', type: 'file', collection: 'c', alt },
+    });
+    const d = doc(p(t('see '), file('Mario Rossi payslip.pdf')));
+    expect(adfToText(d)).toBe('see Mario Rossi payslip.pdf');
+    expect(redactAdf(d, spansOf(d, 'Mario Rossi')).doc).toEqual(
+      doc(p(t('see '), file('[PERSON] payslip.pdf'))),
+    );
+  });
+
+  it('reads a date out of range as nothing, without throwing', () => {
+    const d = doc(p(t('on '), { type: 'date', attrs: { timestamp: '1e20' } }));
+    expect(adfToText(d)).toBe('on ');
+  });
+});

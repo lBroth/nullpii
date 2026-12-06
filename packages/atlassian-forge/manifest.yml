@@ -14,6 +14,11 @@ modules:
       function: on-issue-deleted-fn
       events:
         - avi:jira:deleted:issue
+    # Jira sends no issue events for the issues of a deleted project.
+    - key: project-deleted
+      function: on-project-deleted-fn
+      events:
+        - avi:jira:deleted:project
   consumer:
     - key: scan-consumer
       queue: nullpii-scan
@@ -60,6 +65,8 @@ modules:
       handler: index.onIssueEvent
     - key: on-issue-deleted-fn
       handler: index.onIssueDeleted
+    - key: on-project-deleted-fn
+      handler: index.onProjectDeleted
     - key: scan-issue-fn
       handler: index.scanIssue
       timeoutSeconds: 900

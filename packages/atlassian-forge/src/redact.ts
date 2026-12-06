@@ -25,11 +25,14 @@ import {
   type Issue,
   type IssueEdit,
   type IssueText,
+  JiraError,
   editIssue,
   issueText,
   readIssue,
+  readIssueIfAny,
 } from './jira.js';
 import { type OriginalsRecord, readOriginals, withRecord, writeOriginals } from './originals.js';
+import { forgetIssue } from './store.js';
 
 type FieldMap<T> = { -readonly [F in ScannedField]: T };
 
@@ -178,29 +181,71 @@ export async function redactIssue(
   if (planned === null) return null;
   const { plan, records } = planned;
   await writeOriginals(issue.id, records);
-  // Read again as late as possible. Jira has no conditional edit: this
-  // narrows the window in which a user's edit can be overwritten, it cannot
-  // close it.
-  if (!sameContent(await readIssue(issueKey), issue)) {
-    await writeOriginals(issue.id, previous);
-    console.info(`not redacted ${issueKey}: the issue changed during the scan`);
-    return null;
+  let result: EditResult;
+  try {
+    result = await writeOnce(issueKey, issue, text, plan, previous);
+  } catch (err) {
+    await settleAfterError(issueKey, issue, previous);
+    throw err;
   }
-  const result = await writeRedaction(issueKey, plan.edit, text);
-  if (result.issue === null || unchanged(result.issue, plan.edit, text)) {
-    // The record would stand for an edit that never happened, and making
-    // room for it may have dropped older originals: put the list back.
-    await writeOriginals(issue.id, previous);
-    const why = result.issue === null ? 'refused' : 'ignored';
-    console.info(`not redacted ${issueKey}: Jira ${why} the edit (${result.status})`);
-    return null;
-  }
+  if (result.issue === null) return null;
   const placed = SCANNED_FIELDS.map((f) => {
     const n = Object.values(plan.counts[f] ?? {}).reduce((a, b) => a + b, 0);
     return `${f} ${n}`;
   }).join(', ');
   console.info(`redacted ${issueKey}: ${placed} placeholders, ${Date.now() - started} ms`);
   return { plan, issue: result.issue, at };
+}
+
+/** The edit, the originals already saved. An `issue` of `null` in the result
+ * means no edit was made, and the originals list is back as it was. */
+async function writeOnce(
+  issueKey: string,
+  issue: Issue,
+  text: IssueText,
+  plan: RedactionPlan,
+  previous: readonly OriginalsRecord[],
+): Promise<EditResult> {
+  // Read again as late as possible. Jira has no conditional edit: this
+  // narrows the window in which a user's edit can be overwritten, it cannot
+  // close it.
+  if (!sameContent(await readIssue(issueKey), issue)) {
+    await writeOriginals(issue.id, previous);
+    console.info(`not redacted ${issueKey}: the issue changed during the scan`);
+    return { status: 0, issue: null };
+  }
+  const result = await writeRedaction(issueKey, plan.edit, text);
+  if (result.issue !== null && !unchanged(result.issue, plan.edit, text)) return result;
+  // The record would stand for an edit that never happened, and making room
+  // for it may have dropped older originals: put the list back.
+  await writeOriginals(issue.id, previous);
+  const why = result.issue === null ? 'refused' : 'ignored';
+  console.info(`not redacted ${issueKey}: Jira ${why} the edit (${result.status})`);
+  return { status: result.status, issue: null };
+}
+
+/** After a throw between saving the originals and the end of the edit: an
+ * issue that is gone takes its originals with it; one still as the scan read
+ * it was not edited, so the originals list goes back as it was; one that
+ * changed may hold the app's edit, so the record stays. Failing here too is
+ * logged, and the first error is the one thrown. */
+async function settleAfterError(
+  issueKey: string,
+  issue: Issue,
+  previous: readonly OriginalsRecord[],
+): Promise<void> {
+  try {
+    const now = await readIssueIfAny(issueKey);
+    if (now === null) {
+      await forgetIssue(issue.id, issue.projectId);
+      console.info(`issue ${issue.id} gone during its redaction: cleared its originals and state`);
+    } else if (sameContent(now, issue)) {
+      await writeOriginals(issue.id, previous);
+    }
+  } catch (err) {
+    const status = err instanceof JiraError ? ` (${err.status})` : '';
+    console.info(`could not settle the originals of ${issueKey} after an error${status}`);
+  }
 }
 
 /** `findings` with the redaction counts so far. */
@@ -213,14 +258,16 @@ function withRedacted(
 
 /** The state after a scan: per field, the findings in the text as it now
  * stands and the counts redacted so far. `scan` finds again what an edit
- * could not reach, at its new offsets. */
+ * could not reach, at its new offsets; without it, such a field is marked
+ * cut (`truncated`), so the panel shows no preview and the Rovo action scans
+ * it again. */
 export async function findingsAfter(
   engine: string,
   text: IssueText,
   found: Found,
   previous: IssueFindings | null,
   redacted: Redacted | null,
-  scan: (text: string) => Promise<readonly Finding[]>,
+  scan: ((text: string) => Promise<readonly Finding[]>) | null,
 ): Promise<IssueFindings> {
   const fields: Partial<FieldMap<FieldFindings>> = {};
   for (const field of SCANNED_FIELDS) {
@@ -232,7 +279,14 @@ export async function findingsAfter(
       fields[field] = withRedacted(fieldFindings(text[field], found[field]), before);
       continue;
     }
-    const left = redacted?.plan.incomplete[field] ? await scan(now) : [];
+    const incomplete = redacted?.plan.incomplete[field] === true;
+    if (incomplete && scan === null) {
+      // Not scanned yet: marked cut, so nothing masks from it or shows it.
+      const unknown = { ...fieldFindings(now, []), truncated: true };
+      fields[field] = withRedacted(unknown, addCounts(before, counts));
+      continue;
+    }
+    const left = incomplete && scan !== null ? await scan(now) : [];
     fields[field] = withRedacted(fieldFindings(now, left), addCounts(before, counts));
   }
   const redactedAt = redacted?.at ?? previous?.redactedAt;

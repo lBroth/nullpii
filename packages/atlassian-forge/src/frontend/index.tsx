@@ -139,7 +139,11 @@ function App() {
     .join(', ');
   return (
     <Stack space="space.200">
-      {state.status === 'scanning' ? (
+      {state.status === 'failed' ? (
+        <SectionMessage appearance="error" title="The scan failed">
+          <Text>{`The app stopped trying (${state.failure ?? 'error'}). Scan again to retry.`}</Text>
+        </SectionMessage>
+      ) : state.status === 'scanning' ? (
         <SectionMessage appearance="information" title="Scanning">
           <Text>The text changed since the last scan. This updates when the scan ends.</Text>
         </SectionMessage>

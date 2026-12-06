@@ -13,21 +13,40 @@ export type IssueText = Readonly<Record<ScannedField, string>>;
 
 const NOT_FOUND = 404;
 
-/** The text fields of an issue as Jira stores them. */
+/** A Jira call that failed, with its HTTP status (never the response body,
+ * which may echo the issue's text). */
+export class JiraError extends Error {
+  constructor(
+    what: string,
+    readonly status: number,
+  ) {
+    super(`Jira ${what}: ${status}`);
+    this.name = 'JiraError';
+  }
+}
+
+/** The text fields of an issue as Jira stores them, and where it is. */
 export interface Issue {
   readonly id: string;
+  /** The id of the issue's project; `''` if Jira did not say. */
+  readonly projectId: string;
   readonly summary: string;
   readonly description: AdfNode | null;
 }
 
 interface IssueJson {
   readonly id: string;
-  readonly fields: { readonly summary?: string | null; readonly description?: AdfNode | null };
+  readonly fields: {
+    readonly summary?: string | null;
+    readonly description?: AdfNode | null;
+    readonly project?: { readonly id?: string } | null;
+  };
 }
 
 function toIssue(json: IssueJson): Issue {
   return {
     id: json.id,
+    projectId: json.fields.project?.id ?? '',
     summary: json.fields.summary ?? '',
     description: json.fields.description ?? null,
   };
@@ -40,22 +59,18 @@ export function issueText(issue: Issue): IssueText {
 
 export async function readIssue(issueKey: string): Promise<Issue> {
   const issue = await readIssueIfAny(issueKey);
-  if (issue === null) throw new Error(`Jira GET issue ${issueKey}: ${NOT_FOUND}`);
+  if (issue === null) throw new JiraError(`GET issue ${issueKey}`, NOT_FOUND);
   return issue;
 }
 
-/** The issue, or `null` when Jira has none by that key (it was deleted). */
+/** The issue, by key or id, or `null` when Jira has none (it was deleted). */
 export async function readIssueIfAny(issueKey: string): Promise<Issue | null> {
   const res = await asApp().requestJira(
-    route`/rest/api/3/issue/${issueKey}?fields=summary,description`,
+    route`/rest/api/3/issue/${issueKey}?fields=summary,description,project`,
   );
   if (res.status === NOT_FOUND) return null;
-  if (!res.ok) throw new Error(`Jira GET issue ${issueKey}: ${res.status}`);
+  if (!res.ok) throw new JiraError(`GET issue ${issueKey}`, res.status);
   return toIssue((await res.json()) as IssueJson);
-}
-
-export async function readIssueText(issueKey: string): Promise<IssueText> {
-  return issueText(await readIssue(issueKey));
 }
 
 const NO_CONTENT = 204;
@@ -109,7 +124,7 @@ export async function userHasPermission(
     route`/rest/api/3/mypermissions?issueKey=${issueKey}&permissions=${permission}`,
   );
   if (res.status === NOT_FOUND) return false;
-  if (!res.ok) throw new Error(`Jira GET mypermissions for ${issueKey}: ${res.status}`);
+  if (!res.ok) throw new JiraError(`GET mypermissions for ${issueKey}`, res.status);
   const body = (await res.json()) as {
     permissions?: Record<string, { havePermission?: boolean } | undefined>;
   };
@@ -125,5 +140,5 @@ export async function writeFindings(issueKey: string, value: IssueFindings): Pro
       body: JSON.stringify(value),
     },
   );
-  if (!res.ok) throw new Error(`Jira PUT property of ${issueKey}: ${res.status}`);
+  if (!res.ok) throw new JiraError(`PUT property of ${issueKey}`, res.status);
 }

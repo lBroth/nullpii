@@ -31,11 +31,12 @@ const ATTR_TEXT: Readonly<Record<string, readonly string[]>> = {
 };
 
 /** Nodes whose words are in one plain text attribute the app can edit in
- * place: an expand's title, an image's alternative text. */
+ * place: an expand's title, the alternative text of an image or a file. */
 const EDITABLE_ATTR: Readonly<Record<string, string>> = {
   expand: 'title',
   nestedExpand: 'title',
   media: 'alt',
+  mediaInline: 'alt',
 };
 
 /** Nodes that end a line. */
@@ -61,8 +62,9 @@ const BLOCKS = new Set([
  * milliseconds it stores: a bare 13-digit number reads to the model as an
  * id or an account number, a finding no edit could ever remove. */
 function dateText(node: AdfNode): string {
-  const ms = Number(node.attrs?.timestamp);
-  return Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 10) : '';
+  const day = new Date(Number(node.attrs?.timestamp));
+  // Out of the range a Date holds (or not a number): nothing to read.
+  return Number.isNaN(day.getTime()) ? '' : day.toISOString().slice(0, 10);
 }
 
 function attrText(node: AdfNode): string {

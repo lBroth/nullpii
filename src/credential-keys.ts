@@ -92,10 +92,10 @@ const UI_TEXT_WORDS: ReadonlySet<string> = new Set([
   'desc',
 ]);
 
-/** Actions of an interface on a credential, written right before its
+/** Actions of an interface on a password, written right before its
  * word: `change_password`, `resetPassword`, `showpassword`,
  * `forgot-password`. Such a key names a button, a flag or a caption
- * (`"Change password"`, `visible`), not the credential. Not `new`, `old`,
+ * (`"Change password"`, `visible`), not the password. Not `new`, `old`,
  * `current` or `confirm`: `new_password` and `confirm_password` hold
  * one. */
 const UI_ACTION_WORDS: ReadonlySet<string> = new Set([
@@ -154,7 +154,7 @@ export const CREDENTIAL_KEY_BEFORE = new RegExp(
  * last word that ends in a word of the list run together with the one
  * before (`adminpassword`, `clientsecret`): `null` when it is not a
  * credential key, names one only for the UUID filter, or names
- * interface text about one, an interface action on one
+ * interface text about one, an interface action on a password
  * (`change_password`, `showpassword`) or a page of results.
  */
 export function credentialKeyValue(key: string): CredentialValue | null {
@@ -163,7 +163,7 @@ export function credentialKeyValue(key: string): CredentialValue | null {
   if (namesTextOrPage(words)) return null;
   const tail = credentialTail(words);
   if (tail === undefined) return runTogetherValue(words.at(-1) ?? '');
-  return UI_ACTION_WORDS.has(words.at(-tail.words.length - 1) ?? '') ? null : tail.value;
+  return namesUiAction(tail.value, words.at(-tail.words.length - 1) ?? '') ? null : tail.value;
 }
 
 /**
@@ -195,7 +195,7 @@ function credentialTail(words: readonly string[]): CredentialKeyWord | undefined
  * the longest such word deciding; `null` when none, when what comes
  * before it ends in a word of interface text or of a page of results
  * (`labelpassword`, `nextpagetoken`), or is a word of
- * {@link UI_ACTION_WORDS} (`changepassword`). */
+ * {@link UI_ACTION_WORDS} before a password word (`changepassword`). */
 function runTogetherValue(word: string): CredentialValue | null {
   let best: CredentialKeyWord | undefined;
   for (const entry of CREDENTIAL_KEY_WORDS) {
@@ -207,7 +207,17 @@ function runTogetherValue(word: string): CredentialValue | null {
   }
   if (best === undefined) return null;
   const before = word.slice(0, word.length - best.words.join('').length);
-  return endsInTextOrPageWord(before) || UI_ACTION_WORDS.has(before) ? null : best.value;
+  return endsInTextOrPageWord(before) || namesUiAction(best.value, before) ? null : best.value;
+}
+
+/** True when a key whose last word names a `value` credential, after
+ * the word `before`, names an interface action on a password
+ * (`change_password`, `showpassword`). Only a password: a token after
+ * such a word is one (`reset_token`, Laravel's `remember_token`,
+ * `hide_secret`), and so is `password_reset_token`, whose last word is
+ * the token's. */
+function namesUiAction(value: CredentialValue | null, before: string): boolean {
+  return value === 'password' && UI_ACTION_WORDS.has(before);
 }
 
 /** True when `prefix` ends in a word of interface text or of a page of results. */

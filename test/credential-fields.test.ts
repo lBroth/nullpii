@@ -62,7 +62,7 @@ describe('credentialKeyValue', () => {
     }
   });
 
-  it('reads a key whose credential word follows an interface action as a label', () => {
+  it('reads a key whose password word follows an interface action as a label, not a token key', () => {
     for (const key of [
       'changepassword',
       'resetpassword',
@@ -70,9 +70,19 @@ describe('credentialKeyValue', () => {
       'change_password',
       'resetPassword',
       'forgot-password',
-      'toggleSecret',
     ]) {
       expect(credentialKeyValue(key), key).toBeNull();
+    }
+    for (const key of [
+      'reset_token',
+      'resetToken',
+      'remember_token',
+      'password_reset_token',
+      'hide_secret',
+      'toggle_api_key',
+      'toggleSecret',
+    ]) {
+      expect(credentialKeyValue(key), key).toBe('token');
     }
     for (const key of [
       'newpassword',
@@ -277,7 +287,7 @@ describe('core:password-field and core:token-field', () => {
     expect(masked(`mysql --password ${password} -u root`)).toEqual([password]);
   });
 
-  it('leave the caption or flag after an interface-action key readable, not a new password', () => {
+  it('leave the caption after an interface-action password key readable, not a token or a new password', () => {
     for (const text of [
       'changepassword: "Change password"',
       'resetpassword: Resetting',
@@ -289,6 +299,16 @@ describe('core:password-field and core:token-field', () => {
     }
     for (const text of [`newpassword=${password}`, `new_password: ${password}`]) {
       expect(masked(text), text).toEqual([password]);
+    }
+    for (const text of [
+      `remember_token: ${token}`,
+      `reset_token=${token}`,
+      `"resetToken": "${token}"`,
+      `password_reset_token=${token}`,
+      `hide_secret: ${token}`,
+      `toggle_api_key=${token}`,
+    ]) {
+      expect(masked(text), text).toEqual([token]);
     }
   });
 

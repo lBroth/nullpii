@@ -97,8 +97,8 @@ const UI_TEXT_WORDS: ReadonlySet<string> = new Set([
  * `forgot-password`. Such a key may name a button, a flag or a caption
  * (`"Change password"`, `visible`), or hold a password
  * (`RESET_PASSWORD=…`): the value decides. Not `new`, `old`,
- * `current` or `confirm`: `new_password` and `confirm_password` hold
- * one. */
+ * `current`, `confirm` or `remember`: `new_password`,
+ * `confirm_password` and `remember_password` hold one. */
 const UI_ACTION_WORDS: ReadonlySet<string> = new Set([
   'change',
   'reset',
@@ -107,7 +107,6 @@ const UI_ACTION_WORDS: ReadonlySet<string> = new Set([
   'toggle',
   'forgot',
   'forgotten',
-  'remember',
 ]);
 
 /** Words that make a token key name a page of results, not access:

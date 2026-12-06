@@ -366,6 +366,7 @@ describe('core:password-field and core:token-field', () => {
     for (const text of [
       'changepassword: "Change password"',
       'forgot_password: "Forgot your password?"',
+      'forgotPassword: "Forgot password?"',
       '"changePassword": "Change password"',
       'showpassword: visible',
       'show_password: Disabled',
@@ -402,6 +403,14 @@ describe('core:password-field and core:token-field', () => {
       expect(masked(text), text).toHaveLength(1);
     }
     expect(masked('reset_password: "Réinitialiser le mot"')).toEqual([]);
+    // `remember` is no interface action: a remembered password is one,
+    // masked as after `password`.
+    const saved = ['correct', 'horse'].join(' ');
+    const asPassword = masked(`password: "${saved}"`);
+    expect(asPassword).toHaveLength(1);
+    for (const text of [`remember_password: "${saved}"`, `rememberPassword = "${saved}"`]) {
+      expect(masked(text), text).toEqual(asPassword);
+    }
     for (const text of [`newpassword=${password}`, `new_password: ${password}`]) {
       expect(masked(text), text).toEqual([password]);
     }

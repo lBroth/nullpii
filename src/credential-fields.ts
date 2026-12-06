@@ -184,8 +184,8 @@ function keyBefore(text: string, start: number, end: number): string {
 /**
  * `Recognizer.span` hook of the field recognizers: the value of a match
  * of {@link fieldPattern}, or `null` when its key does not name a `kind`
- * credential, a blank separator follows anything but a `--flag` or
- * comes before the next flag, or the value is not a literal of that kind.
+ * credential, a blank separator follows anything but a `--flag`, or the
+ * value is not a literal of that kind.
  */
 function fieldSpan(kind: CredentialValue, m: RegExpExecArray, text: string): RecognizerSpan | null {
   const words = m.groups?.key;
@@ -351,8 +351,7 @@ function keyWithWordBefore(text: string, keyStart: number, key: string): string 
  * written apart, names a public, database, cache, host, SSH, PGP or
  * WebSocket key, interface text or a page of results, or a credential
  * `core:token-field` takes (`api_key`, `secret_key`); a blank separator
- * follows anything but a `--flag` or comes before the next flag; or the
- * value is a path, or not base64
+ * follows anything but a `--flag`; or the value is a path, or not base64
  * of 16, 24, 32 or 64 bytes. Laravel's `base64:` prefix stays readable.
  */
 export function symmetricKeyFieldSpan(m: RegExpExecArray, text: string): RecognizerSpan | null {

@@ -322,12 +322,10 @@ describe('core:password-field and core:token-field', () => {
     const dashedBare = ['--hunter', '2'].join('');
     expect(masked(`tool --password ${dashedBare}`)).toEqual([dashedBare]);
     expect(masked(`mysql --password ${password} -u root`)).toEqual([password]);
-    // A quoted argument is a value, whatever it starts with.
     const dashedPw = ['--hunter', '2-x'].join('');
     expect(masked(`mysqldump --password "${dashedPw}" db`)).toEqual([dashedPw]);
     const dashedTok = ['--abc123', 'def456ghi789'].join('');
     expect(masked(`curl --token "${dashedTok}"`)).toEqual([dashedTok]);
-    // A value that only starts with a dash is still a value.
     const dashed = ['-Xy9', 'secret', 'Q'].join('');
     expect(masked(`tool --password ${dashed}`)).toEqual([dashed]);
   });

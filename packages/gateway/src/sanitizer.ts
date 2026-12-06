@@ -908,7 +908,8 @@ export function keepShellField(
 ): unknown {
   const text = typeof field === 'string' ? field : (JSON.stringify(field) ?? '');
   acc.unsafeShell += countPlaceholders(text);
-  keptMasked?.push(...placeholdersIn(text));
+  // One push per placeholder: a spread of an input-sized list overflows the stack.
+  if (keptMasked !== undefined) for (const p of placeholdersIn(text)) keptMasked.push(p);
   return field;
 }
 

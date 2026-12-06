@@ -910,4 +910,16 @@ describe('shell tools · names and the sidecar', () => {
     expect(r.replacements).toBe(0);
     expect(r.shellKeptMasked).toEqual([person, secret]);
   });
+
+  it('restoreValue with a shell tool lists placeholders of a command of any size', () => {
+    const { np, vault } = vaultEngine();
+    const sessionId = vault.createSession();
+    const secret = bake(vault, sessionId, INJECTION, 'secret');
+    // More placeholders than a call takes as arguments.
+    const command = `echo ${secret} `.repeat(200_000);
+
+    const r = restoreValue(np, { command }, sessionId, undefined, true);
+
+    expect(r.shellKeptMasked).toEqual([secret]);
+  });
 });

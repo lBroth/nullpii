@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { appendAll } from './append-all.js';
 import { SessionMismatchError } from './errors.js';
 import { sessionPrefixOf } from './session-prefix.js';
 import type { RestoreOptions, RestoreResult } from './types/index.js';
@@ -133,7 +134,7 @@ export class RestoreStream {
       // know the prefix matches; pass the snippet as-is.
       const r = this.vault.restore(match, this.sessionId, this.options);
       if (r.unknownPlaceholders.length > 0) {
-        this.unknownPlaceholders.push(...r.unknownPlaceholders);
+        appendAll(this.unknownPlaceholders, r.unknownPlaceholders);
         return match;
       }
       this.totalReplacements += r.replacements;

@@ -164,6 +164,20 @@ describe('the field recognizers run in linear time', () => {
   }
 });
 
+// A text with a match every few characters gives hundreds of thousands
+// of spans: they must be gathered without spreading them into one call,
+// which overflows the stack.
+describe('all default recognizers on a text full of matches', () => {
+  for (const unit of ['a::', '::1 ']) {
+    it(`on ${MAX_INPUT_CHARS} characters of ${JSON.stringify(unit)}`, () => {
+      const text = unit.repeat(Math.ceil(MAX_INPUT_CHARS / unit.length)).slice(0, MAX_INPUT_CHARS);
+      const t0 = performance.now();
+      expect(() => runRecognizers(text, DEFAULT_RECOGNIZERS, [])).not.toThrow();
+      expect(performance.now() - t0).toBeLessThan(MAX_INPUT_BUDGET_MS);
+    });
+  }
+});
+
 // The fast path (`matchAnchored`) runs a pattern at each place its
 // literal prefix occurs: from there, a pattern that is not sticky scans
 // on to the end of the text, quadratic when the prefix repeats.

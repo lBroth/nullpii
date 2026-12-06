@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { appendAll } from './append-all.js';
 import type { PiiSpan, Recognizer } from './types/index.js';
 
 /** Score assigned to a recognizer match whose `validate()` returned true.
@@ -53,10 +54,10 @@ export function runRecognizers(
   const out: PiiSpan[] = [];
   const { fast, slow } = partitionRecognizers(recognizers);
   if (fast.size > 0) {
-    out.push(...matchAnchored(text, fast, existing));
+    appendAll(out, matchAnchored(text, fast, existing));
   }
   for (const r of slow) {
-    out.push(...matchOne(text, r, existing));
+    appendAll(out, matchOne(text, r, existing));
   }
   return filterNeverPii(out, text);
 }

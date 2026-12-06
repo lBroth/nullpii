@@ -334,7 +334,9 @@ def test_the_published_outputs_render_no_interval_against_the_core_regime(tmp_pa
 def test_a_runs_intervals_are_against_its_default(tmp_path):
     b = _bench(tmp_path)
     assert "| rizzo-pii (default) | **0.770** | **0.630** | 0.920 | **0.580** | [−0.020, −0.003] |" in blocks_r3.matrix(b)
-    assert blocks_r3.matrix_note(b).endswith("The intervals are of nullpii 0.5 (agent default) minus each tool.")
+    # A run is labelled with the version of the tree it measured.
+    version = views.package_version()
+    assert blocks_r3.matrix_note(b).endswith(f"The intervals are of nullpii {version} (agent default) minus each tool.")
     text = blocks_r3.comparisons(b)
     assert "significantly behind 1 (rizzo-pii at its default)." in text
     assert ",." not in text and ",." not in blocks_r3.interval_bullet(b)
@@ -351,7 +353,7 @@ def test_bold_marks_the_best_printed_value_of_each_column(tmp_path):
     assert "| rizzo-pii (default) | **0.810** | **0.810** | **0.810** | **0.810** | **0.810** | **0.770** | 0.750–0.800 |" in table
     # A cell with no value is never the best one.
     assert "| mask everything | — | — | — | — | — | 0.260 | 0.200–0.300 |" in table
-    assert "| **nullpii 0.5 (agent default)** | 0.758 |" in table
+    assert f"| **nullpii {views.package_version()} (agent default)** | 0.758 |" in table
 
 
 @pytest.mark.parametrize("rank, words", [(1, "above the 35 listed tools"), (3, "third of 36 on the leaderboard")])

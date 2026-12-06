@@ -92,6 +92,23 @@ const UI_TEXT_WORDS: ReadonlySet<string> = new Set([
   'desc',
 ]);
 
+/** Actions of an interface on a credential, written right before its
+ * word: `change_password`, `resetPassword`, `showpassword`,
+ * `forgot-password`. Such a key names a button, a flag or a caption
+ * (`"Change password"`, `visible`), not the credential. Not `new`, `old`,
+ * `current` or `confirm`: `new_password` and `confirm_password` hold
+ * one. */
+const UI_ACTION_WORDS: ReadonlySet<string> = new Set([
+  'change',
+  'reset',
+  'show',
+  'hide',
+  'toggle',
+  'forgot',
+  'forgotten',
+  'remember',
+]);
+
 /** Words that make a token key name a page of results, not access:
  * `next_page_token`, `pageToken`, `continuation_token`, `cursor_token`.
  * An API hands them out to fetch the next page. */
@@ -137,12 +154,16 @@ export const CREDENTIAL_KEY_BEFORE = new RegExp(
  * last word that ends in a word of the list run together with the one
  * before (`adminpassword`, `clientsecret`): `null` when it is not a
  * credential key, names one only for the UUID filter, or names
- * interface text about one or a page of results.
+ * interface text about one, an interface action on one
+ * (`change_password`, `showpassword`) or a page of results.
  */
 export function credentialKeyValue(key: string): CredentialValue | null {
-  const value = credentialNameValue(key);
-  if (value !== null || NOT_CREDENTIAL_KEYS.has(key)) return value;
-  return runTogetherValue(keyWords(key).at(-1) ?? '');
+  if (NOT_CREDENTIAL_KEYS.has(key)) return null;
+  const words = keyWords(key);
+  if (namesTextOrPage(words)) return null;
+  const tail = credentialTail(words);
+  if (tail === undefined) return runTogetherValue(words.at(-1) ?? '');
+  return UI_ACTION_WORDS.has(words.at(-tail.words.length - 1) ?? '') ? null : tail.value;
 }
 
 /**
@@ -155,20 +176,26 @@ export function credentialNameValue(name: string): CredentialValue | null {
   if (NOT_CREDENTIAL_KEYS.has(name)) return null;
   const words = keyWords(name);
   if (namesTextOrPage(words)) return null;
+  return credentialTail(words)?.value ?? null;
+}
+
+/** The list entry `words` end in, the longest when several do. */
+function credentialTail(words: readonly string[]): CredentialKeyWord | undefined {
   let best: CredentialKeyWord | undefined;
   for (const entry of CREDENTIAL_KEY_WORDS) {
     const tail = words.slice(-entry.words.length);
     if (tail.length !== entry.words.length || tail.some((w, i) => w !== entry.words[i])) continue;
     if (best === undefined || entry.words.length > best.words.length) best = entry;
   }
-  return best?.value ?? null;
+  return best;
 }
 
 /** The value a lower-cased key word names when it ends in a run-together
  * word of the list after other letters (`adminpassword`, `awsaccesskey`),
- * the longest such word deciding; `null` when none, or when what comes
+ * the longest such word deciding; `null` when none, when what comes
  * before it ends in a word of interface text or of a page of results
- * (`labelpassword`, `nextpagetoken`). */
+ * (`labelpassword`, `nextpagetoken`), or is a word of
+ * {@link UI_ACTION_WORDS} (`changepassword`). */
 function runTogetherValue(word: string): CredentialValue | null {
   let best: CredentialKeyWord | undefined;
   for (const entry of CREDENTIAL_KEY_WORDS) {
@@ -180,7 +207,7 @@ function runTogetherValue(word: string): CredentialValue | null {
   }
   if (best === undefined) return null;
   const before = word.slice(0, word.length - best.words.join('').length);
-  return endsInTextOrPageWord(before) ? null : best.value;
+  return endsInTextOrPageWord(before) || UI_ACTION_WORDS.has(before) ? null : best.value;
 }
 
 /** True when `prefix` ends in a word of interface text or of a page of results. */

@@ -62,6 +62,30 @@ describe('credentialKeyValue', () => {
     }
   });
 
+  it('reads a key whose credential word follows an interface action as a label', () => {
+    for (const key of [
+      'changepassword',
+      'resetpassword',
+      'showpassword',
+      'change_password',
+      'resetPassword',
+      'forgot-password',
+      'toggleSecret',
+    ]) {
+      expect(credentialKeyValue(key), key).toBeNull();
+    }
+    for (const key of [
+      'newpassword',
+      'new_password',
+      'old_password',
+      'current_password',
+      'confirm_password',
+      'exchange_password',
+    ]) {
+      expect(credentialKeyValue(key), key).toBe('password');
+    }
+  });
+
   it('leaves keys that only name a credential elsewhere, or not at all', () => {
     for (const key of ['pass', 'PASS', 'PWD', 'OLDPWD', 'bypass', 'compass', 'password_hash']) {
       expect(credentialKeyValue(key), key).toBeNull();
@@ -251,6 +275,21 @@ describe('core:password-field and core:token-field', () => {
       expect(masked(text), text).toEqual([]);
     }
     expect(masked(`mysql --password ${password} -u root`)).toEqual([password]);
+  });
+
+  it('leave the caption or flag after an interface-action key readable, not a new password', () => {
+    for (const text of [
+      'changepassword: "Change password"',
+      'resetpassword: Resetting',
+      'showpassword: visible',
+      'change_password = "Change it"',
+      `forgotPassword: "${'Forgotten?'}"`,
+    ]) {
+      expect(masked(text), text).toEqual([]);
+    }
+    for (const text of [`newpassword=${password}`, `new_password: ${password}`]) {
+      expect(masked(text), text).toEqual([password]);
+    }
   });
 
   it('mask a token after a token-named key', () => {

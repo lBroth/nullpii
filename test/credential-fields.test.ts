@@ -143,6 +143,24 @@ describe('core:password-field and core:token-field', () => {
     }
   });
 
+  it('mask a quoted value whole, up to its closing quote, punctuation included', () => {
+    const punctuated = ['Fake', '&pw#', '3;x,y)z}', ']<>'].join('');
+    const shortHead = ['ab', '&', 'cdefghij'].join('');
+    const cases: [string, string][] = [
+      [`password: "${punctuated}"`, punctuated],
+      [`"password": "${shortHead}"`, shortHead],
+      [`$config['smtp_pass'] = '${punctuated}';`, punctuated],
+      [`const dbPassword = \`${shortHead}\`;`, shortHead],
+      [`"client_secret": "${token}&x#1"`, `${token}&x#1`],
+    ];
+    for (const [text, value] of cases) {
+      expect(masked(text), text).toEqual([value]);
+    }
+    // No closing quote, or blanks inside: read as an unquoted value.
+    expect(masked(`password: "${password}&rest`)).toEqual([password]);
+    expect(masked(`password: "${password} and more"`)).toEqual([password]);
+  });
+
   it('mask a token after a token-named key', () => {
     for (const text of [
       `apikey: ${token}`,

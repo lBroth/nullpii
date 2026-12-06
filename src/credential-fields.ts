@@ -38,15 +38,37 @@ const MAX_KEY_CHARS = 64;
 const FLAG_PREFIX = /^-{1,2}/;
 const LONG_FLAG = '--';
 
+/** Longest value taken. */
+const MAX_VALUE_CHARS = 256;
+/** Characters that end an unquoted value: blanks, quotes, and the
+ * punctuation that ends a value in code and URLs. */
+const UNQUOTED_VALUE_CHARS = '[^\\s"\'`,;&#)}\\]<>]';
+/** The quotes a value is written between, each with the name of the
+ * pattern's group that holds a value between two of them. */
+const QUOTED_VALUES = [
+  { quote: '"', group: 'dq' },
+  { quote: "'", group: 'sq' },
+  { quote: '`', group: 'bq' },
+] as const;
+
+/** Regex source of a value written between `quote`s: every character up
+ * to the closing one, blanks excepted (a quoted text with blanks is a
+ * sentence or a message, and falls back to the unquoted reading). */
+function quotedValueSource(quote: string, group: string): string {
+  return `${quote}(?<${group}>[^${quote}\\s]{1,${MAX_VALUE_CHARS}})${quote}`;
+}
+
 /**
  * The key's last words, an optional closing quote or bracket, the
  * separator (`=`, `:`, `:=`, `=>`, or blanks after a `--flag`) on the
- * same line, an optional opening quote, and the value: up to a blank,
+ * same line, and the value: everything between an opening quote and its
+ * closing one, or, unquoted or with no closing quote, up to a blank,
  * quote, or the punctuation that ends a value in code and URLs.
  */
 function fieldPattern(value: CredentialValue): RegExp {
+  const quoted = QUOTED_VALUES.map((q) => quotedValueSource(q.quote, q.group));
   return new RegExp(
-    `(?<key>${credentialKeySource(value)})["'\`]?\\]?(?<sep>[ \\t]{0,16}(?::=|=>|=|:)[ \\t]{0,16}|[ \\t]{1,16})["'\`]?(?<value>[^\\s"'\`,;&#)}\\]<>]{1,256})`,
+    `(?<key>${credentialKeySource(value)})["'\`]?\\]?(?<sep>[ \\t]{0,16}(?::=|=>|=|:)[ \\t]{0,16}|[ \\t]{1,16})(?:${quoted.join('|')}|["'\`]?(?<value>${UNQUOTED_VALUE_CHARS}{1,${MAX_VALUE_CHARS}}))`,
     'gi',
   );
 }
@@ -137,15 +159,27 @@ function keyBefore(text: string, start: number, end: number): string {
 function fieldSpan(kind: CredentialValue, m: RegExpExecArray, text: string): RecognizerSpan | null {
   const words = m.groups?.key;
   const sep = m.groups?.sep;
-  const value = m.groups?.value;
-  if (words === undefined || sep === undefined || value === undefined) return null;
+  const found = fieldValue(m);
+  if (words === undefined || sep === undefined || found === null) return null;
+  const { value, closingQuote } = found;
   const rawKey = keyBefore(text, m.index, m.index + words.length);
   const key = rawKey.replace(FLAG_PREFIX, '');
   if (sep.trim() === '' && !rawKey.startsWith(LONG_FLAG)) return null;
   if (credentialKeyValue(key) !== kind) return null;
   if (!fitsValue(kind, value) || !isCredentialLiteral(value)) return null;
-  const end = m.index + m[0].length;
+  const end = m.index + m[0].length - closingQuote;
   return { start: end - value.length, end };
+}
+
+/** The value a match of {@link fieldPattern} took, and the length of
+ * the quote that closes it (0 when unquoted), or `null` when it took none. */
+function fieldValue(m: RegExpExecArray): { value: string; closingQuote: number } | null {
+  for (const { quote, group } of QUOTED_VALUES) {
+    const value = m.groups?.[group];
+    if (value !== undefined) return { value, closingQuote: quote.length };
+  }
+  const value = m.groups?.value;
+  return value === undefined ? null : { value, closingQuote: 0 };
 }
 
 /** `Recognizer.span` hook of `core:password-field`. */

@@ -42,12 +42,6 @@ const MAX_KEY_CHARS = 64;
 /** A command-line flag's dashes. */
 const FLAG_PREFIX = /^-{1,2}/;
 const LONG_FLAG = '--';
-/** A command-line flag: after a bare flag (`psql --password --username
- * admin`), the next flag, not a value. A dash and one letter (`-W`), or
- * two dashes and a lower-case word, with its value (`--dbname=mydb`); a
- * value such as `-Xy9secretQ` is not one. */
-const NEXT_FLAG = /^(?:-[A-Za-z]|--[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?:=\S*)?)$/;
-
 /** Longest value taken. */
 const MAX_VALUE_CHARS = 256;
 /** Characters that end an unquoted value: blanks, quotes, and the
@@ -168,19 +162,10 @@ function isPathShaped(value: string): boolean {
     .every((s) => PATH_SEGMENT.test(s));
 }
 
-/** True when `sep` separates the key `rawKey` from `value`: a separator
- * such as `=` or `:`, or blanks between a `--flag` and an argument that
- * is not the next flag (`psql --password --username admin`: `--password`
- * takes no value there). */
-function separatesKeyAndValue(
-  sep: string,
-  rawKey: string,
-  value: string,
-  quoted: boolean,
-): boolean {
-  if (sep.trim() !== '') return true;
-  // A quoted argument is a value, whatever it starts with.
-  return rawKey.startsWith(LONG_FLAG) && (quoted || !NEXT_FLAG.test(value));
+/** True when `sep` separates the key `rawKey` from its value: a
+ * separator such as `=` or `:`, or blanks after a `--flag`. */
+function separatesKeyAndValue(sep: string, rawKey: string): boolean {
+  return sep.trim() !== '' || rawKey.startsWith(LONG_FLAG);
 }
 
 /** True when `value` is long enough, and varied enough, for a `kind` value. */
@@ -233,12 +218,12 @@ function valueSpan(
 ): RecognizerSpan | null {
   const { kind, key, rawKey, sep } = field;
   const quoted = isCharAt(text, start - 1, QUOTES);
-  if (!separatesKeyAndValue(sep, rawKey, value, quoted)) return null;
+  if (!separatesKeyAndValue(sep, rawKey)) return null;
   if (!fitsValue(kind, value) || !isCredentialLiteral(value)) return null;
   const judged = quoted ? quotedContent(text, start, value) : value;
   if (namesSecretResource(kind, judged)) return null;
   if (endsInTokenOrSession(key) && ISO_TIMESTAMP.test(judged)) return null;
-  if (namesPasswordUiAction(key) && readsAsInterfaceValue(text, start, judged)) return null;
+  if (namesPasswordUiAction(key) && UI_STATE_WORDS.has(judged.toLowerCase())) return null;
   return { start, end: start + value.length };
 }
 
@@ -272,32 +257,6 @@ const UI_STATE_WORDS: ReadonlySet<string> = new Set([
   '1',
 ]);
 const QUOTES = '"\'`';
-/** Longest caption read after an interface-action key. */
-const MAX_CAPTION_CHARS = 128;
-/** A caption: two words or more of letters only, any script, apart by
- * blanks, the last one may end in `?`, `.` or `!` (`Change password`,
- * `Forgot your password?`). A word with a digit or a symbol
- * (`Tr0ub4dor3x horse`), one word alone, or a blank before the closing
- * quote is not one. */
-const CAPTION = /^\p{L}+(?:[ \t]+\p{L}+)+[?.!]?$/u;
-
-/** True when `value`, at `start` after an interface-action key, cannot
- * be a password: a state word, or the first word of a quoted caption
- * (`"Change password"`). Anything else is masked. */
-function readsAsInterfaceValue(text: string, start: number, value: string): boolean {
-  if (UI_STATE_WORDS.has(value.toLowerCase())) return true;
-  return isQuotedCaption(text, start);
-}
-
-/** True when a quote opens right before `start` and closes, within
- * {@link MAX_CAPTION_CHARS}, on a {@link CAPTION}. */
-function isQuotedCaption(text: string, start: number): boolean {
-  if (!isCharAt(text, start - 1, QUOTES)) return false;
-  const quote = text.charAt(start - 1);
-  const window = text.slice(start, start + MAX_CAPTION_CHARS + 1);
-  const close = window.indexOf(quote);
-  return close > 0 && CAPTION.test(window.slice(0, close));
-}
 
 /** `Recognizer.span` hook of `core:password-field`. */
 export function passwordFieldSpan(m: RegExpExecArray, text: string): RecognizerSpan | null {
@@ -409,8 +368,7 @@ export function symmetricKeyFieldSpan(m: RegExpExecArray, text: string): Recogni
   if (NOT_SECRET_KEY.test(named) || namesInterfaceTextOrPage(named)) return null;
   if (credentialKeyValue(key) !== null) return null;
   const end = m.index + m[0].length;
-  const quoted = isCharAt(text, end - value.length - 1, QUOTES);
-  if (!separatesKeyAndValue(sep, rawKey, value, quoted)) return null;
+  if (!separatesKeyAndValue(sep, rawKey)) return null;
   if (isNamedPath(value) || !isSymmetricKey(value)) return null;
   const prefix = value.startsWith(BASE64_PREFIX) ? BASE64_PREFIX.length : 0;
   return { start: end - value.length + prefix, end };

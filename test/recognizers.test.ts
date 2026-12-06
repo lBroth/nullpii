@@ -585,13 +585,15 @@ describe('runRecognizers', () => {
       expect(run(`postgres://u:${amp}@db.example/x`)).toEqual([amp]);
       for (const url of [
         'https://host.example/p?email=a@b.example',
-        'https://host.example:8080?email=a@b.example',
         'https://user@host.example?x=y:z@w.example',
       ]) {
         expect(run(url), url).toEqual([]);
       }
-      // Digits then ? or # are a password when no query key and = follow.
+      // A port then a query reads as a password, as before 0.6.0: digits then
+      // `?` cannot be told from one (`app:12345?a=Hunter2@db`).
+      expect(run('https://host.example:8080?email=a@b.example')).toEqual(['8080?email=a']);
       for (const pw of [
+        ['12345', '?a=Hunter2'],
         ['2024', '?Spring!'],
         ['123', '#Abc'],
         ['12345', '?xyzXYZ'],

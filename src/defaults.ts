@@ -85,8 +85,7 @@ export const DEFAULT_MODEL_SHA256: Readonly<Record<string, string>> = {
 
 /** The lookbehind of `core:url-userinfo-password`: a scheme, `://`, and
  * a user name up to its `:`, as before 0.6.0: the name may hold `?` and
- * `#` (`ftp://user#1:pw@host`). A query after a port
- * (`host:8080?to=a@b`) is left to `userinfoPasswordLiteral`. */
+ * `#` (`ftp://user#1:pw@host`). */
 const USERINFO_BEFORE_PASSWORD =
   '(?<=\\b[A-Za-z][A-Za-z0-9+.\\-]{1,30}:\\/\\/[^\\s:/@"\'<>{}]{0,128}:)';
 /** A backslash that does not open a literal `\n`, `\r` or `\t`: the

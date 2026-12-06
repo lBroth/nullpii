@@ -94,9 +94,9 @@ const UI_TEXT_WORDS: ReadonlySet<string> = new Set([
 
 /** Actions of an interface on a password, written right before its
  * word: `change_password`, `resetPassword`, `showpassword`,
- * `forgot-password`. Such a key may name a button, a flag or a caption
- * (`"Change password"`, `visible`), or hold a password
- * (`RESET_PASSWORD=…`): the value decides. Not `new`, `old`,
+ * `forgot-password`. Such a key may name a control whose state is its
+ * value (`showPassword: visible`), or hold a password
+ * (`RESET_PASSWORD=…`): only a state word is left readable. Not `new`, `old`,
  * `current`, `confirm` or `remember`: `new_password`,
  * `confirm_password` and `remember_password` hold one. */
 const UI_ACTION_WORDS: ReadonlySet<string> = new Set([
@@ -170,9 +170,9 @@ export function credentialKeyValue(key: string): CredentialValue | null {
 /**
  * True when the key `key` ends in a password word right after a word of
  * {@link UI_ACTION_WORDS}, split or run together (`change_password`,
- * `resetPassword`, `showpassword`): it may name a button, a flag or a
- * caption, and the field recognizers leave a value readable only when
- * it reads as one.
+ * `resetPassword`, `showpassword`): it may name a control, and the
+ * field recognizers leave its value readable only when it is a state
+ * word (`visible`, `off`).
  */
 export function namesPasswordUiAction(key: string): boolean {
   const words = keyWords(key);

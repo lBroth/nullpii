@@ -316,15 +316,11 @@ describe('core:password-field and core:token-field', () => {
     }
   });
 
-  it('leave the next flag after a bare --password flag readable', () => {
-    for (const text of [
-      'psql --password --username admin',
-      'pg_dump --password --dbname=mydb',
-      `mysql --password --user=root --host=db-${'primary01'}`,
-      `cli --api-key --token-file ${'/run/secrets/token'}`,
-    ]) {
-      expect(masked(text), text).toEqual([]);
-    }
+  it('mask the argument after a bare --password flag, even a flag, as before 0.6.0', () => {
+    // `--username` cannot be told from a password that starts with `--`.
+    expect(masked('psql --password --username admin')).toEqual(['--username']);
+    const dashedBare = ['--hunter', '2'].join('');
+    expect(masked(`tool --password ${dashedBare}`)).toEqual([dashedBare]);
     expect(masked(`mysql --password ${password} -u root`)).toEqual([password]);
     // A quoted argument is a value, whatever it starts with.
     const dashedPw = ['--hunter', '2-x'].join('');
@@ -336,18 +332,15 @@ describe('core:password-field and core:token-field', () => {
     expect(masked(`tool --password ${dashed}`)).toEqual([dashed]);
   });
 
-  it('leave a caption or a state after an interface-action password key readable, not a password', () => {
-    for (const text of [
-      'changepassword: "Change password"',
-      'forgot_password: "Forgot your password?"',
-      'forgotPassword: "Forgot password?"',
-      '"changePassword": "Change password"',
-      'showpassword: visible',
-      'show_password: Disabled',
-      'change_password = "Change it"',
-    ]) {
+  it('leave only a state word after an interface-action password key readable', () => {
+    for (const text of ['showpassword: visible', 'show_password: Disabled']) {
       expect(masked(text), text).toEqual([]);
     }
+    // A caption of words is masked, as before 0.6.0: it cannot be told from
+    // a passphrase.
+    expect(masked('forgotPassword: "Forgot password?"')).toEqual(['Forgot']);
+    const phrase = ['Correct', 'Horse', 'Battery', 'Staple'].join(' ');
+    expect(masked(`"forgotPassword": "${phrase}"`)).toEqual(['Correct']);
     // Any other value may be the password, as before these keys were read as controls.
     const amp = ['Tr0ub', '4dor'].join('');
     expect(masked(`RESET_PASSWORD=${amp}&3`)).toEqual([amp]);
@@ -376,7 +369,7 @@ describe('core:password-field and core:token-field', () => {
     ]) {
       expect(masked(text), text).toHaveLength(1);
     }
-    expect(masked('reset_password: "Réinitialiser le mot"')).toEqual([]);
+    expect(masked('reset_password: "Réinitialiser le mot"')).toEqual(['Réinitialiser']);
     // `remember` is no interface action: a remembered password is one,
     // masked as after `password`.
     const saved = ['correct', 'horse'].join(' ');

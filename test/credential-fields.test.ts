@@ -9,6 +9,7 @@ import {
 } from '../src/credential-keys.js';
 import { DEFAULT_RECOGNIZERS } from '../src/defaults.js';
 import { runRecognizers } from '../src/recognizers.js';
+import { PiiVault } from '../src/vault.js';
 
 // Fake values, built from parts so the source holds no credential for the
 // secret scanner to flag.
@@ -210,6 +211,35 @@ describe('core:password-field and core:token-field', () => {
     ]) {
       expect(masked(text), text).toEqual([password]);
     }
+  });
+
+  it('read on inside a quoted value whatever it reads as, so a key=value pair inside is found', () => {
+    const tok = ['AbCd1234', '567890abcdef'].join('');
+    const pw = ['Hunter2', 'xyz'].join('');
+    const cases: [string, string[]][] = [
+      [`{"nextPageToken":"CAE&access_token=${tok}"}`, [tok]],
+      [`{"page_token":"p2&token=${tok}"}`, [tok]],
+      [`{"bypass":"/login?u=a&password=${pw}"}`, [pw]],
+      [`db_password='%s&db_password=${pw}'`, [pw]],
+      [`"password":"*****&password=${pw}"`, [pw]],
+      [`password="Tr0ub4dor&(3)x&password=${pw}"`, ['Tr0ub4dor', pw]],
+      [`{"next_token":"https://api.example/v1?x=1&access_token=${tok}"}`, [tok]],
+    ];
+    for (const [text, values] of cases) {
+      expect(masked(text), text).toEqual(values);
+    }
+    // A quoted value taken whole, with a pair inside: both spans, which the
+    // vault merges into one placeholder.
+    const inner = `abc&password=${pw}#1`;
+    const text = `password: "${inner}"`;
+    const spans = runRecognizers(text, DEFAULT_RECOGNIZERS, []);
+    expect(spans.map((sp) => sp.text)).toEqual([inner, pw]);
+    const vault = new PiiVault();
+    const id = vault.createSession();
+    const { sanitized } = vault.sanitize(text, spans, id);
+    expect(sanitized.match(/\{\{PII_/g)).toHaveLength(1);
+    expect(sanitized.startsWith('password: "{{PII_SECRET_0_')).toBe(true);
+    expect(sanitized.endsWith('}}"')).toBe(true);
   });
 
   it('read a quoted value of more than 256 characters, escapes included, as an unquoted one', () => {

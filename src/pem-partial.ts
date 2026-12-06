@@ -267,7 +267,7 @@ function isFirstPiece(
  * nothing tells it from text. At the very start or end of the text
  * (blanks and a final newline aside) a piece on a line of its own is
  * taken when {@link mayBeCutPiece} reads it as one, a word of one case
- * (`done`, `EOF`) never; nor a word on the line of a key flattened onto
+ * or a capitalised one (`done`, `EOF`, `Yes`) never; nor a word on the line of a key flattened onto
  * one line.
  */
 function isCutOffPiece(run: string): boolean {

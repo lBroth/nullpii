@@ -384,7 +384,7 @@ describe('runRecognizers', () => {
       const foot = pemMarker('END', 'PRIVATE KEY');
       // Trailer cut off: the last piece ends the text, the string or the
       // indented block holding the key.
-      for (const piece of ['Q1w', 'QQQQQQQQQQQQQQq', 'a+b/9']) {
+      for (const piece of ['Q1w', 'QQQQQQQQQQQQQqQ', 'a+b/9', 'aBc', 'Ab3dE']) {
         const block = [head, pemLine, pemLine, piece].join('\n');
         expect(run(block), piece).toEqual([block]);
       }
@@ -437,8 +437,12 @@ describe('runRecognizers', () => {
       const tail = [pemLine, foot].join('\n');
       expect(run(`Build OK\nDone\n${tail}`)).toEqual([tail]);
       expect(run(`ls -la\nv2\n${tail}`)).toEqual([tail]);
-      // At the edge of the text, a word of one case is text too.
-      expect(run(`done\n${tail}`)).toEqual([tail]);
+      // At the edge of the text, a word of one case or a capitalised one
+      // is text too.
+      for (const word of ['done', 'Yes', 'Next', 'The']) {
+        expect(run(`${word}\n${tail}`), word).toEqual([tail]);
+        expect(run(`${body}\n${word}`), word).toEqual([body]);
+      }
       // A version tag, or a piece of one or two characters, is text there too.
       for (const word of ['v2', 'v1.2', 'V10', '12', 'ok']) {
         expect(run(`${word}\n${tail}`), word).toEqual([tail]);
@@ -786,6 +790,11 @@ describe('runRecognizers', () => {
       // At the end of the text too: a word of one case is not a cut piece.
       expect(run(`X=${first}\ndone\n`)).toEqual([first]);
       expect(run(`${first}\nEOF`)).toEqual([first]);
+      // Nor a capitalised word; a lower-case letter then an upper-case one is.
+      for (const word of ['Yes', 'Next', 'Done']) {
+        expect(run(`${first}\n${word}`), word).toEqual([first]);
+      }
+      expect(run(`${first}\naBc`)).toEqual([`${first}\naBc`]);
       // An unpadded last line that closes the JSON is the config's.
       const unpadded = pads
         .map((pad) => Buffer.from(json(pad)).toString('base64'))

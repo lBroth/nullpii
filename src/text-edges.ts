@@ -32,8 +32,9 @@ export function onlyBlanksBefore(text: string, i: number): boolean {
 
 /** What a base64 piece holds and a word does not: a digit, `+` or `/`. */
 const NON_LETTER_BASE64 = /[0-9+/]/;
-const LOWER = /[a-z]/;
-const UPPER = /[A-Z]/;
+/** A lower-case letter then an upper-case one (`aFl`), as base64 has at
+ * random: a capitalised word (`Yes`, `Done`) has none. */
+const LOWER_UPPER_HUMP = /[a-z][A-Z]/;
 /** A version tag (`v2`, `v1.2.3`): text next to a key, not a piece. */
 const VERSION_TAG = /^v\d+(?:\.\d+)*$/i;
 /** Shortest piece taken at an edge: one or two characters (`ok`, `12`)
@@ -43,15 +44,16 @@ const MIN_EDGE_PIECE_CHARS = 3;
 /**
  * True when `run`, a short base64 run at the edge of the text, may be
  * the piece of a key line that the edge cut: it holds a digit, `+` or
- * `/`, or mixes cases (`aFl`), and is neither a version tag (`v2`) nor
- * shorter than {@link MIN_EDGE_PIECE_CHARS}. A word of one case
- * (`done`, `EOF`) is text, and stays readable.
+ * `/`, or a lower-case letter then an upper-case one (`aFl`), and is
+ * neither a version tag (`v2`) nor shorter than
+ * {@link MIN_EDGE_PIECE_CHARS}. A word of one case (`done`, `EOF`) or a
+ * capitalised one (`Yes`, `Next`) is text, and stays readable.
  *
  * @param run - the short run next to the key's lines
  */
 export function mayBeCutPiece(run: string): boolean {
   if (run.length < MIN_EDGE_PIECE_CHARS || VERSION_TAG.test(run)) return false;
-  return NON_LETTER_BASE64.test(run) || (LOWER.test(run) && UPPER.test(run));
+  return NON_LETTER_BASE64.test(run) || LOWER_UPPER_HUMP.test(run);
 }
 
 /**

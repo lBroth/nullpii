@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from 'node:crypto';
-import { isPathShaped } from './credential-fields.js';
 import { isStandInValue } from './stand-in-values.js';
 
 /** Post-match checksum / range validators wired via `Recognizer.validate`.
@@ -506,11 +505,4 @@ const DIGIT = /\d/;
  * word or a name. */
 export function hasLetterAndDigit(value: string): boolean {
   return ASCII_LETTER.test(value) && DIGIT.test(value);
-}
-
-/** True when `value`, the token after `Bearer`, reads as one: it holds
- * a letter and a digit, and is not a file path (`Bearer /usr/local/bin/tool2`,
- * a path the token's characters also spell). */
-export function bearerTokenValid(value: string): boolean {
-  return hasLetterAndDigit(value) && !isPathShaped(value);
 }

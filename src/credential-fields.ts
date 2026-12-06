@@ -187,7 +187,7 @@ function isCredentialVariable(value: string): boolean {
  * on a drive (`C:\\`), or absolute with two or more named segments
  * (`/usr/local/bin/tool`; base64 can start with a `/`, but its segments
  * mix cases at random). */
-export function isPathShaped(value: string): boolean {
+function isPathShaped(value: string): boolean {
   if (RELATIVE_PATH.test(value)) return true;
   if (!ABSOLUTE_PATH.test(value)) return false;
   return value

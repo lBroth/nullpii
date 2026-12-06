@@ -24,9 +24,9 @@ import type { Recognizer, RecognizerSpan } from './types/recognizer.js';
 import {
   base58CheckValid,
   basicCredentialsValid,
-  bearerTokenValid,
   codiceFiscaleValid,
   cpfValid,
+  hasLetterAndDigit,
   iban97Valid,
   latLonPairInRange,
   luhnValid,
@@ -466,7 +466,7 @@ export const DEFAULT_RECOGNIZERS: readonly Recognizer[] = [
     pattern: /(?<=\bBearer[ \t]{1,4})[A-Za-z0-9._~+/\-]{16,4096}={0,2}(?![A-Za-z0-9._~+/=\-])/gi,
     label: 'secret',
     confidence: 0.95,
-    validate: bearerTokenValid,
+    validate: hasLetterAndDigit,
   },
   // The password in a URL's userinfo, any scheme (RFC 3986 §3.2.1:
   // `postgres://user:PASS@host`, `amqp://`, `nats://`, `redis://:PASS@`):

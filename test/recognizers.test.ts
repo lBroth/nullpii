@@ -458,6 +458,13 @@ describe('runRecognizers', () => {
       }
     });
 
+    it('masks a userinfo password that only starts like a placeholder', async () => {
+      const run = await only('core:url-userinfo-password');
+      for (const value of ['mydog1990x', 'Theodore1987', 'some1-pass2x']) {
+        expect(run(`postgres://app:${value}@db.example/app`), value).toEqual([value]);
+      }
+    });
+
     it('leaves a userinfo password that is a reference or a mask readable', async () => {
       const run = await only('core:url-userinfo-password');
       for (const url of [

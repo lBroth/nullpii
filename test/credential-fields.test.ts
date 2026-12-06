@@ -161,6 +161,16 @@ describe('core:password-field and core:token-field', () => {
     expect(masked(`password: "${password} and more"`)).toEqual([password]);
   });
 
+  it('mask a password that only starts like a placeholder (my, the, your, some)', () => {
+    for (const value of ['mydog1990x', 'Theodore1987', 'mypassword123', 'someone-42x']) {
+      expect(masked(`DB_PASSWORD=${value}`), value).toEqual([value]);
+      expect(masked(`password = "${value}"`), value).toEqual([value]);
+    }
+    for (const value of ['your_password', 'my-token', 'yourApiKey', 'your_db_password']) {
+      expect(masked(`password: ${value}`), value).toEqual([]);
+    }
+  });
+
   it('mask a token after a token-named key', () => {
     for (const text of [
       `apikey: ${token}`,

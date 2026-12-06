@@ -24,7 +24,8 @@
 //                           queued
 //   nullpii-kept:<project id>:<0|1>:<id>
 //                           an issue a deleted project still held when it was
-//                           checked: the next pass checks it again. Passes
+//                           checked, valued with the pass that kept it: the
+//                           next pass checks it again. Passes
 //                           take turns between the two, so the checks of a
 //                           pass never add to the notes it goes through.
 //   nullpii-deleted:<id>, nullpii-deleted-project:<project id>
@@ -203,15 +204,24 @@ export async function noteNewIssue(projectId: string, issueId: string): Promise<
     const noted = await kvs.get<string>(projectOfKey(issueId));
     // Not there: the write failed for another reason.
     if (noted === undefined) throw err;
-    if (noted !== projectId) await kvs.delete(indexKey(projectId, issueId));
+    if (noted === projectId) return;
+    // Read once more: a move event noting this very project may be between
+    // its note and its record. Any later issue event or scan of the issue
+    // writes the note again (reindexIfKnown, the first write above).
+    if ((await kvs.get<string>(projectOfKey(issueId))) !== projectId) {
+      await kvs.delete(indexKey(projectId, issueId));
+    }
   }
 }
 
 /** Moves the note of an issue the app keeps something about to its project
- * now; an issue it knows nothing of is left to its first scan. */
+ * now, or writes it again when the project is the same (a note a race took
+ * away is back); an issue it knows nothing of is left to its first scan. */
 export async function reindexIfKnown(projectId: string, issueId: string): Promise<void> {
   const before = await kvs.get<string>(projectOfKey(issueId));
-  if (before !== undefined && before !== projectId) await indexIssue(projectId, issueId);
+  if (before === undefined) return;
+  if (before === projectId) await kvs.set(indexKey(projectId, issueId), issueId);
+  else await indexIssue(projectId, issueId);
 }
 
 /** Up to `limit` issues pass `pass` over a deleted project still has to go
@@ -227,8 +237,9 @@ export async function passPage(
     .query()
     .where('key', WhereConditions.beginsWith(passPrefix(projectId, pass)))
     .limit(limit)
-    .getMany<string>();
-  return page.results.map(({ key, value }) => [key, value]);
+    .getMany<unknown>();
+  // The id ends the key: a kept note's value is the pass that kept it.
+  return page.results.map(({ key }) => [key, key.slice(key.lastIndexOf(':') + 1)]);
 }
 
 /** Takes an issue of a deleted project off the notes a pass goes through
@@ -237,15 +248,17 @@ export async function passPage(
  * notes no check ever concludes), so a check may already be over: its note
  * is then gone, and nothing is set aside. */
 export async function startCheck(noteKey: string, projectId: string, issueId: string) {
-  if ((await kvs.get<string>(noteKey)) === undefined) return;
   await kvs.set(checkingKey(projectId, issueId), issueId);
-  await kvs.delete(noteKey);
+  // Gone: the check ended already, and the checking key just written would
+  // stay. Read after the write, so a check ending in between is seen too.
+  if ((await kvs.get(noteKey)) === undefined) await kvs.delete(checkingKey(projectId, issueId));
+  else await kvs.delete(noteKey);
 }
 
-/** Ends the check of an issue of a deleted project. `keptBy`: the pass that
- * keeps it (Jira still has it in that project, or the check was given up),
- * for the next pass to check again, if the app still knows the issue there;
- * `null` when it was forgotten or moved. */
+/** Ends the check of an issue of a deleted project, made by pass `pass`.
+ * `kept`: Jira still has it in that project, or the check was given up, so
+ * the next pass checks it again, if the app still knows the issue there;
+ * not kept when it was forgotten or moved. */
 export async function concludeCheck(
   projectId: string,
   issueId: string,
@@ -253,11 +266,13 @@ export async function concludeCheck(
   kept: boolean,
 ) {
   if (kept && (await kvs.get<string>(projectOfKey(issueId))) === projectId) {
-    await kvs.set(`${keptPrefix(projectId, keptSlot(pass))}${issueId}`, issueId);
+    await kvs.set(`${keptPrefix(projectId, keptSlot(pass))}${issueId}`, pass);
   }
   // The note the pass went through too, should the check end before the
-  // pass set it aside.
-  await kvs.delete(`${passPrefix(projectId, pass)}${issueId}`);
+  // pass set it aside; only the one the pass before kept, not a newer one a
+  // later pass wrote in the same place (a late duplicate check).
+  const source = `${passPrefix(projectId, pass)}${issueId}`;
+  if (pass === 0 || (await kvs.get<number>(source)) === pass - 1) await kvs.delete(source);
   await kvs.delete(checkingKey(projectId, issueId));
 }
 

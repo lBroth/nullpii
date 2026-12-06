@@ -83,6 +83,8 @@ const jira = vi.hoisted(() => ({
   onSet: null as null | ((key: string) => void),
   /** Reads of the scan's attempt count wait for this. */
   gate: null as null | Promise<void>,
+  /** Runs on each read of the key-value store, before the value is read. */
+  onGet: null as null | ((key: string) => Promise<void>),
   /** Runs on each push, before the events are queued: the events it leaves. */
   onPush: null as null | ((events: unknown[]) => Promise<unknown[]>),
 }));
@@ -191,6 +193,7 @@ vi.mock('@forge/kvs', () => ({
     },
     get: async (key: string) => {
       if (key.startsWith('nullpii-attempts:')) await jira.gate;
+      await jira.onGet?.(key);
       return jira.kv.get(key);
     },
     set: async (
@@ -367,6 +370,7 @@ beforeEach(() => {
   jira.onSet = null;
   jira.gate = null;
   jira.onPush = null;
+  jira.onGet = null;
   logs = [];
   vi.spyOn(console, 'info').mockImplementation((line: string) => {
     logs.push(line);
@@ -1396,7 +1400,7 @@ describe('a deleted project (nit 6)', () => {
     await onProjectDeleted({ project: { id: '10000' } });
     await drain();
     expect(records()).toHaveLength(1);
-    expect(jira.kv.get(KEPT_KEY)).toBe('10001');
+    expect(jira.kv.get(KEPT_KEY)).toBe(0);
     expect(logs).toContain('issue 10001: still in deleted project 10000 after 8 checks: kept');
   });
 });
@@ -1493,7 +1497,7 @@ describe('a check of a deleted project issue (R4-1)', () => {
     await onProjectDeleted({ project: { id: '10000' } });
     jira.readStatus = 403;
     await drain();
-    expect(jira.kv.get(KEPT_KEY)).toBe('10001');
+    expect(jira.kv.get(KEPT_KEY)).toBe(0);
     expect(jira.kv.has(INDEX_KEY)).toBe(false);
   });
 
@@ -1501,7 +1505,7 @@ describe('a check of a deleted project issue (R4-1)', () => {
     const check = await checkQueued();
     jira.readStatus = 403;
     await scanIssue(check);
-    expect(jira.kv.get(KEPT_KEY)).toBe('10001');
+    expect(jira.kv.get(KEPT_KEY)).toBe(0);
     expect(jira.kv.has(CHECKING_KEY)).toBe(false);
     expect(records()).toHaveLength(1);
     expect(logs).toContain('check of issue 10001 given up after 1 attempts (403)');
@@ -1512,7 +1516,7 @@ describe('a check of a deleted project issue (R4-1)', () => {
     jira.readStatus = 401;
     await expect(scanIssue(check)).rejects.toThrow('401');
     await scanIssue({ ...check, retryContext: { retryCount: 2 } });
-    expect(jira.kv.get(KEPT_KEY)).toBe('10001');
+    expect(jira.kv.get(KEPT_KEY)).toBe(0);
   });
 
   it('waits as long as Jira asks when rate limited, uncounted', async () => {
@@ -1549,7 +1553,7 @@ describe('a check of a deleted project issue (R4-1)', () => {
     expect(event.body).toMatchObject({ waits: 10 });
     await scanIssue(event);
     expect(jira.pushed).toEqual([]);
-    expect(jira.kv.get(KEPT_KEY)).toBe('10001');
+    expect(jira.kv.get(KEPT_KEY)).toBe(0);
     expect(jira.kv.has(CHECKING_KEY)).toBe(false);
   });
 
@@ -1569,7 +1573,7 @@ describe('a check of a deleted project issue (R4-1)', () => {
     jira.readStatus = 429;
     await scanIssue(check);
     expect(jira.pushed).toEqual([]);
-    expect(jira.kv.get(KEPT_KEY)).toBe('10001');
+    expect(jira.kv.get(KEPT_KEY)).toBe(0);
     expect(jira.kv.has(CHECKING_KEY)).toBe(false);
   });
 
@@ -1593,7 +1597,7 @@ describe('an issue a deleted project still holds (R4 nit 1)', () => {
     await scan();
     await onProjectDeleted({ project: { id: '10000' } });
     await drain();
-    expect(jira.kv.get(KEPT_KEY)).toBe('10001');
+    expect(jira.kv.get(KEPT_KEY)).toBe(0);
   };
 
   it('is checked again every 6 hours', async () => {
@@ -1609,7 +1613,7 @@ describe('an issue a deleted project still holds (R4 nit 1)', () => {
     await drain();
     expect(logs).toContain('issue 10001: still in deleted project 10000 after 8 checks: kept');
     expect(jira.kv.has(KEPT_KEY)).toBe(false);
-    expect(jira.kv.get('nullpii-kept:10000:1:10001')).toBe('10001');
+    expect(jira.kv.get('nullpii-kept:10000:1:10001')).toBe(1);
     // Purged later: the next pass forgets it.
     jira.gone = true;
     due();
@@ -1661,11 +1665,72 @@ describe('an issue a deleted project still holds (R4 nit 1)', () => {
     expect(left).toEqual(['nullpii-in:20000:10001']);
   });
 
+  it('keeps a newer pass note from a late duplicate check (R6 nit 1)', async () => {
+    await keptAfterFirstChecks();
+    for (const _ of [1, 2]) {
+      due();
+      await recheckDeletedProjects();
+      await drain();
+    }
+    // Pass 2 kept it where pass 1 read it from.
+    expect(jira.kv.get(KEPT_KEY)).toBe(2);
+    // A pass 1 check run again, late.
+    await scanIssue({ body: { forgetIssueId: '10001', projectId: '10000', pass: 1, checks: 7 } });
+    expect(jira.kv.get(KEPT_KEY)).toBe(2);
+  });
+
   it('is kept for good once the project mark expires', async () => {
     await keptAfterFirstChecks();
     jira.kv.set(MARK, { until: Date.now() - 1, recheckAt: Date.now() - 1 });
     await recheckDeletedProjects();
     expect(jira.pushed).toEqual([]);
+  });
+});
+
+describe('a note setting aside (R6 nit 2)', () => {
+  it('leaves no checking key when the check ends while the note is set aside', async () => {
+    await scan();
+    jira.gone = true;
+    await onProjectDeleted({ project: { id: '10000' } });
+    jira.onGet = async (key) => {
+      if (key !== INDEX_KEY) return;
+      jira.onGet = null;
+      // The check, queued just before, runs now.
+      const check = jira.pushed.find((e) => 'forgetIssueId' in (e as { body: object }).body);
+      jira.pushed.splice(jira.pushed.indexOf(check), 1);
+      await scanIssue(check as Parameters<typeof scanIssue>[0]);
+    };
+    await drain();
+    expect([...jira.kv.keys()]).toEqual(['nullpii-deleted-project:10000']);
+  });
+});
+
+describe('a note a move race took away (R6 nit 3)', () => {
+  it('is written again by the next issue event', async () => {
+    await scan();
+    jira.kv.delete(INDEX_KEY);
+    await onIssueEvent({
+      issue: { id: '10001', key: 'SUP-1', fields: { project: { id: '10000' } } },
+      changelog: { items: [{ field: 'status' }] },
+    });
+    expect(jira.kv.get(INDEX_KEY)).toBe('10001');
+  });
+
+  it('is not taken by a first scan reading the record mid-move', async () => {
+    const NEW_KEY = 'nullpii-in:20000:10001';
+    const RECORD = 'nullpii-project-of:10001';
+    // A move event has noted the issue under 20000 but not recorded it yet.
+    jira.kv.set(RECORD, '10000');
+    jira.kv.set(NEW_KEY, '10001');
+    jira.projectId = '20000';
+    let reads = 0;
+    jira.onGet = async (key) => {
+      if (key !== RECORD || ++reads < 2) return;
+      // The event records it right after the scan's first read.
+      jira.kv.set(RECORD, '20000');
+    };
+    await scan();
+    expect(jira.kv.get(NEW_KEY)).toBe('10001');
   });
 });
 

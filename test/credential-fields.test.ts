@@ -36,6 +36,32 @@ describe('credentialKeyValue', () => {
     }
   });
 
+  it('reads a lower-case key run together from its words (adminpassword, clientsecret)', () => {
+    for (const key of ['adminpassword', 'dbpassword', 'ADMINPASSWORD', 'db_rootpasswd']) {
+      expect(credentialKeyValue(key), key).toBe('password');
+    }
+    for (const key of ['clientsecret', 'accesstoken', 'authtoken', 'x-authtoken', 'awssecretkey']) {
+      expect(credentialKeyValue(key), key).toBe('token');
+    }
+  });
+
+  it('leaves ordinary words that contain a credential word, and run-together text or page keys', () => {
+    for (const key of [
+      'compass',
+      'bypass',
+      'passport',
+      'tokenizer',
+      'secretary',
+      'monkey',
+      'oauth',
+      'labelpassword',
+      'nextpagetoken',
+      'pagetoken',
+    ]) {
+      expect(credentialKeyValue(key), key).toBeNull();
+    }
+  });
+
   it('leaves keys that only name a credential elsewhere, or not at all', () => {
     for (const key of ['pass', 'PASS', 'PWD', 'OLDPWD', 'bypass', 'compass', 'password_hash']) {
       expect(credentialKeyValue(key), key).toBeNull();
@@ -168,6 +194,28 @@ describe('core:password-field and core:token-field', () => {
     }
     for (const value of ['your_password', 'my-token', 'yourApiKey', 'your_db_password']) {
       expect(masked(`password: ${value}`), value).toEqual([]);
+    }
+  });
+
+  it('mask the value after a lower-case key run together', () => {
+    for (const text of [`adminpassword=${password}`, `dbpassword: ${password}`]) {
+      expect(masked(text), text).toEqual([password]);
+    }
+    for (const text of [
+      `clientsecret=${token}`,
+      `accesstoken: ${token}`,
+      `"authtoken": "${token}"`,
+    ]) {
+      expect(masked(text), text).toEqual([token]);
+    }
+    for (const text of [
+      `compass: ${password}`,
+      `bypass=${password}`,
+      `passport: ${password}`,
+      `tokenizer=${token}`,
+      `secretary: ${token}`,
+    ]) {
+      expect(masked(text), text).toEqual([]);
     }
   });
 

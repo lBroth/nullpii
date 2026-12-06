@@ -10,7 +10,9 @@
  * the list: `db_password`, `DB_PASSWORD`, `dbPassword` and
  * `spring.datasource.password` end in `password`; `x-api-key` and
  * `apiKey` in `api key`. A key's words are split at `_`, `-`, `.` and
- * camelCase humps.
+ * camelCase humps. A few words also count run together with the word
+ * before them, in one case (`adminpassword`, `clientsecret`,
+ * `accesstoken`): those no common word ends in.
  */
 
 /** What the value after a credential key is, for the field recognizers. */
@@ -28,27 +30,33 @@ interface CredentialKeyWord {
   /** For the UUID filter, any word that starts with it counts too
    * (`authorization`, `authtoken`). */
   readonly stem?: true;
+  /** For the field recognizers, the words also count run together and
+   * at the end of a longer word (`adminpassword`, `clientsecret`,
+   * `awsaccesskey`). Only for words no common word ends in: not `pass`
+   * (`compass`, `bypass`), `pwd`, `auth` (`oauth`), `session` or `key`
+   * (`monkey`). */
+  readonly runTogether?: true;
 }
 
 /** The list. `session` names a session token for the field
  * recognizers, but a UUID after it is a session id, and stays readable.
  * `sid` is not on it: Windows SIDs and Twilio SIDs are ids. */
 export const CREDENTIAL_KEY_WORDS: readonly CredentialKeyWord[] = [
-  { words: ['password'], value: 'password', uuid: true },
-  { words: ['passwd'], value: 'password', uuid: true },
+  { words: ['password'], value: 'password', uuid: true, runTogether: true },
+  { words: ['passwd'], value: 'password', uuid: true, runTogether: true },
   { words: ['pass'], value: 'password', uuid: true },
   { words: ['pwd'], value: 'password', uuid: true },
-  { words: ['passphrase'], value: 'password', uuid: false },
-  { words: ['secret'], value: 'token', uuid: true },
-  { words: ['token'], value: 'token', uuid: true },
-  { words: ['credential'], value: 'token', uuid: true },
-  { words: ['credentials'], value: 'token', uuid: true },
+  { words: ['passphrase'], value: 'password', uuid: false, runTogether: true },
+  { words: ['secret'], value: 'token', uuid: true, runTogether: true },
+  { words: ['token'], value: 'token', uuid: true, runTogether: true },
+  { words: ['credential'], value: 'token', uuid: true, runTogether: true },
+  { words: ['credentials'], value: 'token', uuid: true, runTogether: true },
   { words: ['auth'], value: 'token', uuid: true, stem: true },
-  { words: ['apikey'], value: 'token', uuid: true },
+  { words: ['apikey'], value: 'token', uuid: true, runTogether: true },
   { words: ['api', 'key'], value: 'token', uuid: true },
-  { words: ['access', 'key'], value: 'token', uuid: true },
-  { words: ['private', 'key'], value: 'token', uuid: true },
-  { words: ['secret', 'key'], value: 'token', uuid: true },
+  { words: ['access', 'key'], value: 'token', uuid: true, runTogether: true },
+  { words: ['private', 'key'], value: 'token', uuid: true, runTogether: true },
+  { words: ['secret', 'key'], value: 'token', uuid: true, runTogether: true },
   { words: ['session'], value: 'token', uuid: false },
   { words: ['sessionid'], value: 'token', uuid: false },
   { words: ['session', 'id'], value: 'token', uuid: false },
@@ -125,13 +133,27 @@ export const CREDENTIAL_KEY_BEFORE = new RegExp(
 
 /**
  * What value the key `key` (as written, with any `-` or `--` of a
- * command-line flag already removed) names, by its last words: `null`
- * when it is not a credential key, names one only for the UUID filter,
- * or names interface text about one or a page of results.
+ * command-line flag already removed) names, by its last words, or by a
+ * last word that ends in a word of the list run together with the one
+ * before (`adminpassword`, `clientsecret`): `null` when it is not a
+ * credential key, names one only for the UUID filter, or names
+ * interface text about one or a page of results.
  */
 export function credentialKeyValue(key: string): CredentialValue | null {
-  if (NOT_CREDENTIAL_KEYS.has(key)) return null;
-  const words = keyWords(key);
+  const value = credentialNameValue(key);
+  if (value !== null || NOT_CREDENTIAL_KEYS.has(key)) return value;
+  return runTogetherValue(keyWords(key).at(-1) ?? '');
+}
+
+/**
+ * What value the name `name` names by its last words alone, split at
+ * `_`, `-`, `.` and camelCase humps (`hashedPassword`, `new_password`):
+ * the reading of a variable passed as a value, where a lower-case word
+ * run together (`supersecretpassword`) is a literal, not a name.
+ */
+export function credentialNameValue(name: string): CredentialValue | null {
+  if (NOT_CREDENTIAL_KEYS.has(name)) return null;
+  const words = keyWords(name);
   if (namesTextOrPage(words)) return null;
   let best: CredentialKeyWord | undefined;
   for (const entry of CREDENTIAL_KEY_WORDS) {
@@ -140,6 +162,33 @@ export function credentialKeyValue(key: string): CredentialValue | null {
     if (best === undefined || entry.words.length > best.words.length) best = entry;
   }
   return best?.value ?? null;
+}
+
+/** The value a lower-cased key word names when it ends in a run-together
+ * word of the list after other letters (`adminpassword`, `awsaccesskey`),
+ * the longest such word deciding; `null` when none, or when what comes
+ * before it ends in a word of interface text or of a page of results
+ * (`labelpassword`, `nextpagetoken`). */
+function runTogetherValue(word: string): CredentialValue | null {
+  let best: CredentialKeyWord | undefined;
+  for (const entry of CREDENTIAL_KEY_WORDS) {
+    const joined = entry.words.join('');
+    if (entry.runTogether !== true || word.length <= joined.length || !word.endsWith(joined)) {
+      continue;
+    }
+    if (best === undefined || joined.length > best.words.join('').length) best = entry;
+  }
+  if (best === undefined) return null;
+  const before = word.slice(0, word.length - best.words.join('').length);
+  return endsInTextOrPageWord(before) ? null : best.value;
+}
+
+/** True when `prefix` ends in a word of interface text or of a page of results. */
+function endsInTextOrPageWord(prefix: string): boolean {
+  for (const w of [...UI_TEXT_WORDS, ...PAGINATION_WORDS]) {
+    if (prefix.endsWith(w)) return true;
+  }
+  return false;
 }
 
 /** A key's words, lower case: `nextPageKey` → `next`, `page`, `key`. */

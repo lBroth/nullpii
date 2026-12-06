@@ -4,6 +4,7 @@ import {
   type CredentialValue,
   credentialKeySource,
   credentialKeyValue,
+  credentialNameValue,
   namesInterfaceTextOrPage,
 } from './credential-keys.js';
 import { isStandInValue } from './stand-in-values.js';
@@ -124,7 +125,7 @@ export function isCredentialLiteral(value: string): boolean {
 /** True when `value` is a variable named for a credential (`hashedPassword`,
  * `new_password`, `accessToken`): code passing one on, not its value. */
 function isCredentialVariable(value: string): boolean {
-  return WORD_IDENTIFIER.test(value) && credentialKeyValue(value) !== null;
+  return WORD_IDENTIFIER.test(value) && credentialNameValue(value) !== null;
 }
 
 /** True when `value` reads as a file path. */

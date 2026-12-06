@@ -213,7 +213,7 @@ describe('core:password-field and core:token-field', () => {
     }
   });
 
-  it('read on inside a quoted value whatever it reads as, so a key=value pair inside is found', () => {
+  it('read a quoted value up to its first & # ; , ) } ] < >, so a key=value pair inside is found', () => {
     const tok = ['AbCd1234', '567890abcdef'].join('');
     const pw = ['Hunter2', 'xyz'].join('');
     const cases: [string, string[]][] = [
@@ -228,8 +228,9 @@ describe('core:password-field and core:token-field', () => {
     for (const [text, values] of cases) {
       expect(masked(text), text).toEqual(values);
     }
-    // A quoted value holding a pair is read as before 0.6.0: the pair's
-    // value gets a vault entry of its own, so a later echo of it is masked.
+    // The pair's value gets a vault entry of its own, and so does the
+    // value as read up to its first such character: a later echo of
+    // either is masked.
     const vault = new PiiVault();
     const id = vault.createSession();
     const mask = (t: string) =>
@@ -241,47 +242,20 @@ describe('core:password-field and core:token-field', () => {
     const tokenEcho = mask(`{"password":"Xy9Kq2&token=${tok}"}`);
     expect(tokenEcho.match(/\{\{PII_/g)).toHaveLength(2);
     expect(mask(`echo ${tok}`)).not.toContain(tok);
-  });
-
-  it('end a value between \' or ` at a raw ", which closes the JSON string around it', () => {
-    const pw = ['Xy9Kq2', 'x'].join('');
-    expect(masked(`{"msg":"password='${pw}","note":"it's"}`)).toEqual([pw]);
-    expect(masked(`{"cmd":"mysql --password='${pw}","host":"o'brien"}`)).toEqual([pw]);
-    expect(masked(`{"cmd":"run --token=\`${token}","x":"\`"}`)).toEqual([token]);
-  });
-
-  it('read a quoted value of more than 256 characters, escapes included, as an unquoted one', () => {
-    const head = ['Xy9Kq2', 'Lm'].join('');
-    const long = `${head}${'\\"'.repeat(200)}`;
-    expect(long.length).toBeGreaterThan(256);
-    expect(masked(`password: "${long}"`)).toEqual([`${head}\\`]);
-  });
-
-  it('mask a quoted value whole, up to its closing quote, punctuation and escaped quotes included', () => {
-    const punctuated = ['Fake', '&pw#', '3;x,y)z}', ']<>'].join('');
-    const shortHead = ['ab', '&', 'cdefghij'].join('');
-    const cases: [string, string][] = [
-      [`password: "${punctuated}"`, punctuated],
-      [`"password": "${shortHead}"`, shortHead],
-      [`$config['smtp_pass'] = '${punctuated}';`, punctuated],
-      [`const dbPassword = \`${shortHead}\`;`, shortHead],
-      [`"client_secret": "${token}&x#1"`, `${token}&x#1`],
-      // When the whole quoted value is no credential, the part before the
-      // first character that ends an unquoted value still is.
-      [`{"password": "${'Tr0ub4dor'}&(3)x"}`, 'Tr0ub4dor'],
-      [`{'password': '${'S3cure!pass'},(old)'}`, 'S3cure!pass'],
-      [`"password": "${'Xy9kq2'};getx(1)"`, 'Xy9kq2'],
-      [`{"password": "${'Hunter22'}#x_here"}`, 'Hunter22'],
-      // An escaped quote does not close the value.
-      [`{"password":"Xy9Kq2\\"rest#zz"}`, 'Xy9Kq2\\"rest#zz'],
-      [`password='Xy9\\'Kq2#z'`, "Xy9\\'Kq2#z"],
-    ];
-    for (const [text, value] of cases) {
-      expect(masked(text), text).toEqual([value]);
-    }
-    // No closing quote, or blanks inside: read as an unquoted value.
-    expect(masked(`password: "${password}&rest`)).toEqual([password]);
-    expect(masked(`password: "${password} and more"`)).toEqual([password]);
+    const head = ['Ab1cdefghij', 'klmnop2'].join('');
+    const rest = ['Zb9cdefghij', 'klmnop3'].join('');
+    mask(`{"token":"${head},${rest}"}`);
+    expect(mask(`X-Api: ${head}`)).not.toContain(head);
+    const pwHead = ['Hunter', '22x'].join('');
+    mask(`DB_PASSWORD="${pwHead};"`);
+    expect(mask(`psql with ${pwHead} now`)).not.toContain(pwHead);
+    // A userinfo password or a symmetric key inside keeps its own entry.
+    const dbPw = ['Tr0ub', '4dor9'].join('');
+    const aesKey = ['Q2hhbmdl', 'TWVQbGVh', 'c2UxMjM0', 'NTY3ODkw', 'QUJDREVG', 'R0g='].join('');
+    mask(`{"secret":"${head}&dsn=postgres://u:${dbPw}@db/x"}`);
+    expect(mask(`psql -W ${dbPw}`)).not.toContain(dbPw);
+    mask(`{"secret":"${head}&aes_key=${aesKey}"}`);
+    expect(mask(`key ${aesKey}`)).not.toContain(aesKey);
   });
 
   it('mask a password that only starts like a placeholder (my, the, your, some)', () => {

@@ -1,0 +1,23 @@
+{
+  "name": "nullpii-atlassian-forge",
+  "version": "0.0.0",
+  "private": true,
+  "description": "nullpii as an Atlassian Forge app: finds and masks PII and secrets in Jira, inside Atlassian, with no native addon.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "package": "node scripts/package.mjs"
+  },
+  "dependencies": {
+    "@huggingface/tokenizers": "0.2.0",
+    "onnxruntime-web": "1.31.1"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "nullpii": "file:../..",
+    "esbuild": "^0.28.2",
+    "@types/node": "^24.0.0"
+  }
+}

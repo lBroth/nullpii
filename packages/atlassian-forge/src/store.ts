@@ -193,14 +193,18 @@ export async function indexIssue(projectId: string, issueId: string): Promise<vo
  * there is left alone: issue events keep it current, and the project this
  * scan read may be older than a move an event already noted. */
 export async function noteNewIssue(projectId: string, issueId: string): Promise<void> {
+  if (projectId === '') return;
+  // The project's note first: a run stopped between the two writes leaves
+  // one more note to check, never an issue the project's notes miss.
+  await kvs.set(indexKey(projectId, issueId), issueId);
   try {
     await kvs.set(projectOfKey(issueId), projectId, { keyPolicy: 'FAIL_IF_EXISTS' });
   } catch (err) {
+    const noted = await kvs.get<string>(projectOfKey(issueId));
     // Not there: the write failed for another reason.
-    if ((await kvs.get<string>(projectOfKey(issueId))) === undefined) throw err;
-    return;
+    if (noted === undefined) throw err;
+    if (noted !== projectId) await kvs.delete(indexKey(projectId, issueId));
   }
-  await kvs.set(indexKey(projectId, issueId), issueId);
 }
 
 /** Moves the note of an issue the app keeps something about to its project
@@ -228,8 +232,12 @@ export async function passPage(
 }
 
 /** Takes an issue of a deleted project off the notes a pass goes through
- * while its check is queued; the check concludes it ({@link concludeCheck}). */
+ * while its check is queued; the check concludes it ({@link concludeCheck}).
+ * The checks are queued first (a run stopped before would otherwise leave
+ * notes no check ever concludes), so a check may already be over: its note
+ * is then gone, and nothing is set aside. */
 export async function startCheck(noteKey: string, projectId: string, issueId: string) {
+  if ((await kvs.get<string>(noteKey)) === undefined) return;
   await kvs.set(checkingKey(projectId, issueId), issueId);
   await kvs.delete(noteKey);
 }
@@ -238,10 +246,18 @@ export async function startCheck(noteKey: string, projectId: string, issueId: st
  * keeps it (Jira still has it in that project, or the check was given up),
  * for the next pass to check again, if the app still knows the issue there;
  * `null` when it was forgotten or moved. */
-export async function concludeCheck(projectId: string, issueId: string, keptBy: number | null) {
-  if (keptBy !== null && (await kvs.get<string>(projectOfKey(issueId))) === projectId) {
-    await kvs.set(`${keptPrefix(projectId, keptSlot(keptBy))}${issueId}`, issueId);
+export async function concludeCheck(
+  projectId: string,
+  issueId: string,
+  pass: number,
+  kept: boolean,
+) {
+  if (kept && (await kvs.get<string>(projectOfKey(issueId))) === projectId) {
+    await kvs.set(`${keptPrefix(projectId, keptSlot(pass))}${issueId}`, issueId);
   }
+  // The note the pass went through too, should the check end before the
+  // pass set it aside.
+  await kvs.delete(`${passPrefix(projectId, pass)}${issueId}`);
   await kvs.delete(checkingKey(projectId, issueId));
 }
 
@@ -282,12 +298,15 @@ export interface Pass {
   readonly pass: number;
 }
 
-/** The deleted projects whose kept issues are due to be checked again, with
- * the number of the pass, each set to be checked again
- * {@link RECHECK_EVERY_MS} later. Until the mark expires: past that, what is
- * still kept stays. */
-export async function projectsDueForRecheck(): Promise<Pass[]> {
-  const due: Pass[] = [];
+/** Starts a pass over each deleted project whose kept issues are due to be
+ * checked again, and sets the next one {@link RECHECK_EVERY_MS} later; the
+ * number of passes started. Until the mark expires: past that, what is still
+ * kept stays. A project whose last pass kept nothing waits for the next
+ * time, without a pass (a late check may still keep an issue). Each pass is
+ * started before its mark moves on: a run stopped between the two starts it
+ * again next time, and a pass started twice does no harm. */
+export async function startDuePasses(start: (pass: Pass) => Promise<void>): Promise<number> {
+  let started = 0;
   const now = Date.now();
   let cursor: string | undefined;
   do {
@@ -300,13 +319,19 @@ export async function projectsDueForRecheck(): Promise<Pass[]> {
     for (const { key, value } of page.results) {
       if (value.until <= now || (value.recheckAt ?? 0) > now) continue;
       const ttl = { value: Math.ceil((value.until - now) / 1000), unit: 'SECONDS' as const };
-      const pass = (value.pass ?? 0) + 1;
+      const projectId = key.slice(DELETED_PROJECT_PREFIX.length);
+      const last = value.pass ?? 0;
+      const kept = (await passPage(projectId, last + 1, 1)).length > 0;
+      if (kept) {
+        await start({ projectId, pass: last + 1 });
+        started++;
+      }
+      const pass = kept ? last + 1 : last;
       await kvs.set(key, { ...value, recheckAt: now + RECHECK_EVERY_MS, pass }, { ttl });
-      due.push({ projectId: key.slice(DELETED_PROJECT_PREFIX.length), pass });
     }
     cursor = page.nextCursor;
   } while (cursor !== undefined);
-  return due;
+  return started;
 }
 
 /** Stores the originals of an issue, unless Jira deleted it. The mark is read

@@ -26,8 +26,8 @@ import {
   markIssueDeleted,
   markProjectDeleted,
   passPage,
-  projectsDueForRecheck,
   startCheck,
+  startDuePasses,
 } from './store.js';
 
 /** Issues one page job deals with: one push of checks. */
@@ -45,6 +45,11 @@ const SERVER_ERROR = 500;
  * `Retry-After`; and the longest a queued event can wait. */
 const BUSY_WAIT_SECONDS = 60;
 const MAX_DELAY_SECONDS = 900;
+/** Waits one check takes before it is left to the next pass. */
+const MAX_WAITS = 10;
+/** Before the next page: a query lagging behind the notes just set aside
+ * would hand them out again. */
+const NEXT_PAGE_DELAY_SECONDS = 5;
 
 /** The part of a Jira issue event the app reads. */
 export interface IssueEvent {
@@ -90,10 +95,11 @@ export async function onProjectDeleted(event: ProjectEvent): Promise<void> {
 /** The scheduled pass: the issues deleted projects still hold, checked again
  * once each, while their marks last. */
 export async function recheckDeletedProjects(): Promise<void> {
-  const due = await projectsDueForRecheck();
-  if (due.length === 0) return;
-  await queueAll(due.map(({ projectId, pass }) => ({ forgetProject: projectId, pass })));
-  console.info(`queued another check of the issues of ${due.length} deleted projects`);
+  const started = await startDuePasses(({ projectId, pass }) =>
+    queueAll([{ forgetProject: projectId, pass }]),
+  );
+  if (started === 0) return;
+  console.info(`queued another check of the issues of ${started} deleted projects`);
 }
 
 /** One page: queue a check of each issue, move their notes aside while the
@@ -109,7 +115,7 @@ export async function runProjectPage({ forgetProject: projectId, pass }: Project
   const checks = pass > 0 ? MAX_CHECKS - 1 : 0;
   await queueAll(page.map(([, id]) => ({ forgetIssueId: id, projectId, pass, checks })));
   for (const [key, id] of page) await startCheck(key, projectId, id);
-  await queueAll([{ forgetProject: projectId, pass }]);
+  await queueAll([{ forgetProject: projectId, pass }], NEXT_PAGE_DELAY_SECONDS);
   console.info(`project ${projectId}: queued ${page.length} issues to clear`);
 }
 
@@ -140,29 +146,31 @@ export async function runCheck(request: CheckRequest): Promise<void> {
       await forgetIssue(id);
       console.info(`issue ${id} of deleted project ${projectId}: cleared its originals and state`);
     } else {
-      await concludeCheck(projectId, id, null);
+      await concludeCheck(projectId, id, request.pass, false);
       console.info(`issue ${id}: not found (404), not known deleted: kept`);
     }
     return;
   }
   if (issue.projectId !== projectId) {
     await indexIssue(issue.projectId, id);
-    await concludeCheck(projectId, id, null);
+    await concludeCheck(projectId, id, request.pass, false);
     return;
   }
   await stillThere(request);
 }
 
 /** A check Jira answered "not now": queued again after `wait` seconds, or,
- * once the project's mark is gone, the issue kept. */
+ * after {@link MAX_WAITS} waits or once the project's mark is gone, the issue
+ * kept (for the next pass, while the mark lasts). */
 async function waitOrKeep(request: CheckRequest, wait: number, status: number) {
   const { forgetIssueId: id, projectId } = request;
-  if (!(await isProjectDeleted(projectId))) {
-    await concludeCheck(projectId, id, request.pass);
+  const waits = request.waits ?? 0;
+  if (waits >= MAX_WAITS || !(await isProjectDeleted(projectId))) {
+    await concludeCheck(projectId, id, request.pass, true);
     console.info(`issue ${id}: check of deleted project ${projectId} ended (${status}): kept`);
     return;
   }
-  await queueAll([request], wait);
+  await queueAll([{ ...request, waits: waits + 1 }], wait);
   console.info(`issue ${id}: check of deleted project ${projectId} waits ${wait} s (${status})`);
 }
 
@@ -173,7 +181,7 @@ async function stillThere(request: CheckRequest) {
     await queueAll([{ ...request, checks: checks + 1 }], RECHECK_SECONDS);
     return;
   }
-  await concludeCheck(projectId, id, request.pass);
+  await concludeCheck(projectId, id, request.pass, true);
   console.info(
     `issue ${id}: still in deleted project ${projectId} after ${checks + 1} checks: kept`,
   );
@@ -182,5 +190,5 @@ async function stillThere(request: CheckRequest) {
 /** A check given up: the issue goes back on the project's notes, for the
  * next pass. */
 export async function giveUpCheck({ forgetIssueId: id, projectId, pass }: CheckRequest) {
-  await concludeCheck(projectId, id, pass);
+  await concludeCheck(projectId, id, pass, true);
 }

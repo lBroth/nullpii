@@ -29,6 +29,8 @@ export type CheckRequest = {
   readonly projectId: string;
   /** The pass that queued the check. */
   readonly pass: number;
+  /** Times Jira answered the check "not now" so far. */
+  readonly waits?: number;
   /** Checks made so far that found the issue still in the deleted project. */
   readonly checks: number;
 };

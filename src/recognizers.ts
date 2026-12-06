@@ -196,6 +196,24 @@ function ensureGlobal(re: RegExp): RegExp {
   return cached;
 }
 
+/** Cache of sticky (`y`) copies of the fast path's patterns, which
+ * `matchAnchored` runs at one candidate position each: a non-sticky
+ * `exec` from there would scan on to the end of the text at every
+ * candidate (quadratic on repeated prefixes such as `eyJ `). Same
+ * ownership rules as {@link GLOBAL_REGEX_CACHE}. */
+const STICKY_REGEX_CACHE = new WeakMap<RegExp, RegExp>();
+const STICKY_FLAG = 'y';
+
+function ensureSticky(re: RegExp): RegExp {
+  let cached = STICKY_REGEX_CACHE.get(re);
+  if (cached === undefined) {
+    const flags = re.flags.includes(STICKY_FLAG) ? re.flags : `${re.flags}${STICKY_FLAG}`;
+    cached = new RegExp(re.source, flags);
+    STICKY_REGEX_CACHE.set(re, cached);
+  }
+  return cached;
+}
+
 /** True when one of `spans` covers all of [start, end). */
 function isCoveredBy(start: number, end: number, spans: readonly PiiSpan[]): boolean {
   for (const s of spans) {
@@ -279,10 +297,10 @@ function matchAnchored(
     while (i !== -1) {
       if (!prevIsWordChar(text, i)) {
         for (const r of recs) {
-          const re = ensureGlobal(r.pattern);
+          const re = ensureSticky(r.pattern);
           re.lastIndex = i;
           const m = re.exec(text);
-          if (m !== null && m.index === i) {
+          if (m !== null) {
             const span = matchSpan(m, text, r, existing);
             if (span !== null) out.push(span);
           }

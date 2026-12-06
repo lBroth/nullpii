@@ -153,6 +153,24 @@ describe('the field recognizers run in linear time', () => {
   }
 });
 
+// The fast path (`matchAnchored`) runs a pattern at each place its
+// literal prefix occurs: from there, a pattern that is not sticky scans
+// on to the end of the text, quadratic when the prefix repeats.
+describe('the literal-prefix fast path runs in linear time', () => {
+  const jwts = DEFAULT_RECOGNIZERS.filter(
+    (r) => r.id === 'core:jwt' || r.id === 'core:jwt-unsigned',
+  );
+  for (const unit of ['eyJ ', 'eyJ', 'eyJaaaaaaaa.eyJ ']) {
+    it(`on ${MAX_INPUT_CHARS} characters of ${JSON.stringify(unit)}`, () => {
+      const text = unit.repeat(Math.ceil(MAX_INPUT_CHARS / unit.length)).slice(0, MAX_INPUT_CHARS);
+      expect(jwts).toHaveLength(2);
+      const t0 = performance.now();
+      runRecognizers(text, jwts, []);
+      expect(performance.now() - t0).toBeLessThan(MAX_INPUT_BUDGET_MS);
+    });
+  }
+});
+
 describe('runRecognizers', () => {
   it('scans text longer than the sanitize() input cap (normalised text can grow)', () => {
     const text = `${'word '.repeat(220_000)}contact john.doe@acme-mail.io`;

@@ -70,8 +70,7 @@ permissions:
     - read:jira-work
     - write:jira-work
 app:
-  # `forge register` writes this app's id here.
-  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  id: ari:cloud:ecosystem::app/fc8dce1e-baaa-4fb9-9ae7-703569380e01
   runtime:
     name: nodejs24.x
     memoryMB: 1024

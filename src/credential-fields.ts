@@ -235,10 +235,22 @@ function valueSpan(
   const quoted = isCharAt(text, start - 1, QUOTES);
   if (!separatesKeyAndValue(sep, rawKey, value, quoted)) return null;
   if (!fitsValue(kind, value) || !isCredentialLiteral(value)) return null;
-  if (namesSecretResource(kind, value)) return null;
-  if (endsInTokenOrSession(key) && ISO_TIMESTAMP.test(value)) return null;
-  if (namesPasswordUiAction(key) && readsAsInterfaceValue(text, start, value)) return null;
+  const judged = quoted ? quotedContent(text, start, value) : value;
+  if (namesSecretResource(kind, judged)) return null;
+  if (endsInTokenOrSession(key) && ISO_TIMESTAMP.test(judged)) return null;
+  if (namesPasswordUiAction(key) && readsAsInterfaceValue(text, start, judged)) return null;
   return { start, end: start + value.length };
+}
+
+/** What a quote opened right before `start` holds, up to its closing
+ * quote within {@link MAX_VALUE_CHARS}, or `value` when none closes it.
+ * A value is left readable for its shape (a timestamp, a state word, a
+ * secret's name) only when all it holds has that shape: the part before
+ * the first `&` or `;` of `"visible&x=…"` is no state word. */
+function quotedContent(text: string, start: number, value: string): string {
+  const quote = text.charAt(start - 1);
+  const close = text.slice(start, start + MAX_VALUE_CHARS + 1).indexOf(quote);
+  return close < 0 ? value : text.slice(start, start + close);
 }
 
 /** Values of a flag or a state, any case: after an interface-action

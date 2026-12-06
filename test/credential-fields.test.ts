@@ -457,6 +457,14 @@ describe('core:password-field and core:token-field', () => {
       expect(masked(text), text).toEqual([]);
     }
     expect(masked('secret: arn:aws:s3:::backups-2024/db')).toEqual([]);
+    // Between quotes, all the value holds must have that shape: main's
+    // reading, up to the first `&`, stays masked when more follows.
+    const stampHead = '2024-01-01T10:00:00Z';
+    expect(masked(`session_token="${stampHead}&x=1"`)).toEqual([stampHead]);
+    const nameHead = 'projects/123/secrets/db-password/versions/1';
+    expect(masked(`"secret": "${nameHead}&token=${token}"`)).toEqual([nameHead, token]);
+    expect(masked('resetPassword="visible&x=Hunter22"')).toEqual(['visible']);
+    expect(masked("showPassword='visible'")).toEqual([]);
     // After any other credential key a timestamp may be the credential.
     const stamp = '2024-01-01T10:00:00Z';
     for (const key of [

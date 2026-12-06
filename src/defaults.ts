@@ -8,6 +8,7 @@
 // Strict TS index-access fallbacks (e.g. `arr[i] ?? 0` under
 // `noUncheckedIndexedAccess`) are NOT user-facing defaults and stay inline.
 
+import { notInArnSpan } from './arn-context.js';
 import {
   PASSWORD_FIELD_PATTERN,
   SYMMETRIC_KEY_FIELD_PATTERN,
@@ -16,9 +17,10 @@ import {
   symmetricKeyFieldSpan,
   tokenFieldSpan,
 } from './credential-fields.js';
+import { DOCKER_CONFIG_AUTH_PATTERN, dockerConfigSpan } from './docker-config.js';
 import { partialPemKeySpan } from './pem-partial.js';
 import type { BackendName, ModelVariant, PiiCategory, UrlRelease } from './types/index.js';
-import type { Recognizer } from './types/recognizer.js';
+import type { Recognizer, RecognizerSpan } from './types/recognizer.js';
 import {
   base58CheckValid,
   basicCredentialsValid,
@@ -80,6 +82,57 @@ export const DEFAULT_MODEL_SHA256: Readonly<Record<string, string>> = {
   'gliner_config.json': 'dec8f0f8a2d78af7d7c5553cf7144abc9bf06774170d9ebca6b831db6e542790',
   'tokenizer_config.json': 'c12b7b3bab6cd638f70b203daf1438bf7fedbeab4728a1e155728af9a5a55687',
 };
+
+/** The lookbehind of `core:url-userinfo-password`: a scheme, `://`, and
+ * a user name up to its `:`, as before 0.6.0: the name may hold `?` and
+ * `#` (`ftp://user#1:pw@host`). */
+const USERINFO_BEFORE_PASSWORD =
+  '(?<=\\b[A-Za-z][A-Za-z0-9+.\\-]{1,30}:\\/\\/[^\\s:/@"\'<>{}]{0,128}:)';
+/** A backslash that does not open a literal `\n`, `\r` or `\t`: the
+ * first reading of a password may hold one, but never runs across an
+ * escaped line break or tab. */
+const NOT_ESCAPED_BLANK = '\\\\(?![rnt])';
+/** A host as a URL writes it (a name, an IPv4 or a bracketed IPv6) with
+ * its port, then what ends an authority, a list of URLs or the markup
+ * around one: `/`, `?`, `#`, a blank, a quote, a backslash (a literal
+ * `\n`), `,`, `;`, a bracket or brace, `<`, `>`, `|`, `&` or the end. */
+const USERINFO_HOST =
+  '@(?:[A-Za-z0-9][A-Za-z0-9._-]{0,252}|\\[[0-9A-Fa-f:.]{2,45}\\])(?::\\d{1,5})?(?=[\\s/?#"\'<>{}()\\[\\]|&\\\\,;]|$)';
+/** A host then a `:` (a port, or an scp-like path: `host:repo`) or the
+ * start of a query (`host?to=`): after an `@`, the end of a userinfo,
+ * never inside a password. */
+const USERINFO_HOST_THEN_MORE = '[A-Za-z0-9][A-Za-z0-9._-]{0,252}(?::|\\?[\\w.%-]{0,64}=)';
+/** The password, first reading: up to the last `@` followed by a host,
+ * across `@`, `?` and `#` (`p@ss#1@db`) but not `,`, `;`, a blank, a
+ * literal `\n`, `\r` or `\t`, or a host and its port, path or query, so
+ * it never takes a host and what follows it (`pw@db,user=bob@corp.example`,
+ * `pw@db?to=a@b.example`, `pw@host:repo@v1.2`). */
+const USERINFO_PASSWORD_TO_HOST = `(?:[^\\s/"'<>{}\\\\,;@]|@(?!${USERINFO_HOST_THEN_MORE})|${NOT_ESCAPED_BLANK}){1,256}(?=${USERINFO_HOST})`;
+/** The password, second reading when the first finds no such host:
+ * exactly the reading before 0.6.0, up to the first `@` (`p,ss@db`,
+ * `p\nass@db`). */
+const USERINFO_PASSWORD_TO_FIRST_AT = `[^\\s/@"'<>{}]{1,256}(?=@[A-Za-z0-9\\[])`;
+/** Pattern of `core:url-userinfo-password`. Every quantifier is bounded,
+ * and a password starts only after the first `:` of a userinfo. */
+const URL_USERINFO_PASSWORD_PATTERN = new RegExp(
+  `${USERINFO_BEFORE_PASSWORD}(?:${USERINFO_PASSWORD_TO_HOST}|${USERINFO_PASSWORD_TO_FIRST_AT})`,
+  'g',
+);
+/** The reading before 0.6.0, from where a password starts. */
+const USERINFO_PASSWORD_TO_FIRST_AT_AT = new RegExp(USERINFO_PASSWORD_TO_FIRST_AT, 'y');
+
+/** `Recognizer.span` hook of `core:url-userinfo-password`: the password
+ * the pattern read, or, when that is no literal (`pw@your_key_here`
+ * reads as a placeholder), the reading up to the first `@` if it is one:
+ * a reading added in 0.6.0 never leaves in clear what the one before
+ * masked. */
+function userinfoPasswordSpan(m: RegExpExecArray, text: string): RecognizerSpan | null {
+  if (userinfoPasswordLiteral(m[0])) return { start: m.index, end: m.index + m[0].length };
+  USERINFO_PASSWORD_TO_FIRST_AT_AT.lastIndex = m.index;
+  const first = USERINFO_PASSWORD_TO_FIRST_AT_AT.exec(text)?.[0];
+  if (first === undefined || first === m[0] || !userinfoPasswordLiteral(first)) return null;
+  return { start: m.index, end: m.index + first.length };
+}
 
 /** Built-in recognizers auto-registered on every `NullPii` instance
  * unless the user passes `recognizers: 'none'` or supplies their own
@@ -418,25 +471,29 @@ export const DEFAULT_RECOGNIZERS: readonly Recognizer[] = [
   // the password only, so the rest of the URL stays readable. A
   // reference, a mask or a stand-in (`${DB_PASSWORD}`, `%(password)s`,
   // `****`, `password`, `changeme`) is left alone. `core:url` covers
-  // http(s) URLs whole.
+  // http(s) URLs whole. The password runs to the last `@` followed by a
+  // host and the end of the authority, so an unencoded `@`, `?` or `#`
+  // in it (`app:p@ss#1@db`) is masked with it, and an `@` after the host
+  // (`u:pw@host?to=a@b`, `u:pw@db,user=bob@corp`) is not taken for it.
   {
     id: 'core:url-userinfo-password',
-    pattern:
-      /(?<=\b[A-Za-z][A-Za-z0-9+.\-]{1,30}:\/\/[^\s:/@"'<>{}]{0,128}:)[^\s/@"'<>{}]{1,256}(?=@[A-Za-z0-9\[])/g,
+    pattern: URL_USERINFO_PASSWORD_PATTERN,
     label: 'secret',
     confidence: 0.95,
-    validate: userinfoPasswordLiteral,
+    span: userinfoPasswordSpan,
   },
   // A base64 Docker registry config (`.dockerconfigjson` of a Kubernetes
   // secret, a CI variable holding `~/.docker/config.json`), which holds
   // each registry's `auth`: the encodings of `{"auths":` as compact JSON,
-  // with a space, or pretty-printed with 2 or 4 spaces or a tab.
+  // with a space, or pretty-printed with 2 or 4 spaces or a tab, on one
+  // line or wrapped as `base64` and `openssl base64` print it
+  // (`docker-config.ts`).
   {
     id: 'core:docker-config-auth',
-    pattern:
-      /(?<![A-Za-z0-9+/=])(?:eyJhdXRocyI6|eyAiYXV0aHMi|ewogICJhdXRocyI6|ewoJImF1dGhz|ewogICAgImF1dGhz)[A-Za-z0-9+/]*={0,2}/g,
+    pattern: DOCKER_CONFIG_AUTH_PATTERN,
     label: 'secret',
     confidence: 0.99,
+    span: dockerConfigSpan,
   },
 
   // ─── Credentials after a credential-named key ─────────────────
@@ -601,6 +658,7 @@ export const DEFAULT_RECOGNIZERS: readonly Recognizer[] = [
     pattern: /\b(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}\b/g,
     label: 'private_ip',
     confidence: 0.85,
+    span: notInArnSpan,
   },
   {
     id: 'core:ipv6-compressed',
@@ -608,6 +666,7 @@ export const DEFAULT_RECOGNIZERS: readonly Recognizer[] = [
       /\b(?:[0-9a-fA-F]{1,4}:){1,7}:|:(?::[0-9a-fA-F]{1,4}){1,7}|(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}\b/g,
     label: 'private_ip',
     confidence: 0.85,
+    span: notInArnSpan,
   },
 
   // ─── National IDs ─────────────────────────────────────────────

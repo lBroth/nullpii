@@ -292,6 +292,12 @@ interface PairedEntry {
  *    the same JSON); the second holds placeholders, never an integer-like
  *    key, so it stays in the order the sidecar inserted them: the same.
  *
+ * A masked key that would take the name of another key (two keys masked
+ * into one text, or into a placeholder text another key holds as the tool
+ * wrote it) comes back from the sidecar told apart, ` (2)` after it, so
+ * it still holds its placeholder and pairs on the second list; a key the
+ * sidecar left as it was keeps its name, and pairs with itself.
+ *
  * Throws `ResultShapeError` when only one is a plain object, when the key
  * counts differ, or when a key on the second list holds no placeholder.
  */
@@ -858,7 +864,16 @@ export interface SidecarSelf {
   readonly startupPhase: string | undefined;
 }
 
-const RELEASE = /^(\d+)\.(\d+)\.(\d+)(?:[-+][A-Za-z0-9.-]+)?$/;
+/** A SemVer 2.0.0 release: `major.minor.patch`, an optional pre-release
+ * (`-rc.1`) and optional build metadata (`+sha`), which orders nothing. */
+const RELEASE =
+  /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+/** A pre-release identifier made of digits only, compared as a number. */
+const NUMERIC_IDENTIFIER = /^\d+$/;
+/** The capture groups of `RELEASE` that hold major, minor and patch. */
+const CORE_GROUPS = [1, 2, 3] as const;
+/** The capture group of `RELEASE` that holds the pre-release. */
+const PRE_RELEASE_GROUP = 4;
 
 /** The sidecar facts in a status answer, each only when it has the expected
  * type: an older sidecar reports no `features`, so `shutdown` is false. */
@@ -881,16 +896,60 @@ export function readSidecarSelf(status: unknown): SidecarSelf {
   };
 }
 
-/** Whether release `running` is older than release `pinned` (both
- * `major.minor.patch`, a suffix ignored). Anything that is not a release is
- * not older: the mod then leaves the sidecar alone. */
+/** A release parsed for ordering: its three numbers and its pre-release
+ * identifiers (none for a release proper). */
+interface ParsedRelease {
+  readonly core: readonly number[];
+  readonly pre: readonly string[];
+}
+
+/** `text` as a release, or `undefined` when it is not one. */
+function parseRelease(text: string): ParsedRelease | undefined {
+  const match = RELEASE.exec(text);
+  if (match === null) return undefined;
+  const pre = match[PRE_RELEASE_GROUP];
+  return {
+    core: CORE_GROUPS.map((group) => Number(match[group])),
+    pre: pre === undefined ? [] : pre.split('.'),
+  };
+}
+
+/** The order of two pre-release identifiers (SemVer 11.4.1-3): numbers by
+ * value, below any identifier with a letter or hyphen; those in ASCII order. */
+function compareIdentifiers(a: string, b: string): number {
+  const aNumber = NUMERIC_IDENTIFIER.test(a);
+  const bNumber = NUMERIC_IDENTIFIER.test(b);
+  if (aNumber && bNumber) return Math.sign(Number(a) - Number(b));
+  if (aNumber !== bNumber) return aNumber ? -1 : 1;
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
+/** The order of two pre-releases (SemVer 11.3-4): a release proper (no
+ * identifiers) above any pre-release of it; else identifier by identifier,
+ * and a shorter list that agrees so far below a longer one. */
+function comparePreReleases(a: readonly string[], b: readonly string[]): number {
+  if (a.length === 0 || b.length === 0) return Math.sign(b.length - a.length);
+  for (let i = 0; i < Math.min(a.length, b.length); i += 1) {
+    const order = compareIdentifiers(a[i] as string, b[i] as string);
+    if (order !== 0) return order;
+  }
+  return Math.sign(a.length - b.length);
+}
+
+/** Whether release `running` is older than release `pinned`, by SemVer
+ * precedence: major, minor and patch by number, then a pre-release below
+ * its release (`0.6.0-rc.1` < `0.6.0`) and pre-releases by their
+ * identifiers (`rc.1` < `rc.2`); build metadata orders nothing. Anything
+ * that is not a release is not older: the mod then leaves the sidecar
+ * alone. */
 export function olderRelease(running: string | undefined, pinned: string): boolean {
-  const a = RELEASE.exec(running ?? '');
-  const b = RELEASE.exec(pinned);
-  if (a === null || b === null) return false;
-  for (let i = 1; i <= 3; i += 1) {
-    const diff = Number(a[i]) - Number(b[i]);
+  const a = parseRelease(running ?? '');
+  const b = parseRelease(pinned);
+  if (a === undefined || b === undefined) return false;
+  for (let i = 0; i < a.core.length; i += 1) {
+    const diff = (a.core[i] as number) - (b.core[i] as number);
     if (diff !== 0) return diff < 0;
   }
-  return false;
+  return comparePreReleases(a.pre, b.pre) < 0;
 }

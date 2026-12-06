@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { AWS_PARTITION } from './arn-context.js';
 import {
   type CredentialValue,
   credentialKeySource,
   credentialKeyValue,
+  credentialNameValue,
+  endsInTokenOrSession,
   namesInterfaceTextOrPage,
+  namesPasswordUiAction,
 } from './credential-keys.js';
 import { isStandInValue } from './stand-in-values.js';
+import { isCharAt } from './text-edges.js';
 import type { RecognizerSpan } from './types/index.js';
 
 /**
@@ -37,6 +42,11 @@ const MAX_KEY_CHARS = 64;
 /** A command-line flag's dashes. */
 const FLAG_PREFIX = /^-{1,2}/;
 const LONG_FLAG = '--';
+/** Longest value taken. */
+const MAX_VALUE_CHARS = 256;
+/** Characters that end an unquoted value: blanks, quotes, and the
+ * punctuation that ends a value in code and URLs. */
+const UNQUOTED_VALUE_CHARS = '[^\\s"\'`,;&#)}\\]<>]';
 
 /**
  * The key's last words, an optional closing quote or bracket, the
@@ -46,7 +56,7 @@ const LONG_FLAG = '--';
  */
 function fieldPattern(value: CredentialValue): RegExp {
   return new RegExp(
-    `(?<key>${credentialKeySource(value)})["'\`]?\\]?(?<sep>[ \\t]{0,16}(?::=|=>|=|:)[ \\t]{0,16}|[ \\t]{1,16})["'\`]?(?<value>[^\\s"'\`,;&#)}\\]<>]{1,256})`,
+    `(?<key>${credentialKeySource(value)})["'\`]?\\]?(?<sep>[ \\t]{0,16}(?::=|=>|=|:)[ \\t]{0,16}|[ \\t]{1,16})["'\`]?(?<value>${UNQUOTED_VALUE_CHARS}{1,${MAX_VALUE_CHARS}})`,
     'gi',
   );
 }
@@ -85,12 +95,46 @@ const ABSOLUTE_PATH = /^(?:\/[\w.-]+){2,}\/?$/;
 const PATH_SEGMENT = /^(?:[a-z0-9_.-]+|[A-Z][a-z0-9_.-]*|[A-Z0-9_.-]+)$/;
 /** A UUID, any version. */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** An ISO 8601 date or timestamp (`2024-01-01`, `2024-01-01T10:00:00Z`):
+ * after a key whose last word is `token` or `session`, when a session
+ * started or a token expires, not the credential. After any other
+ * credential key (`password`, `secret`, `api_key`) it can be the
+ * credential (a birth date), and stays masked. */
+const ISO_TIMESTAMP =
+  /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d{1,9})?)?)?(?:Z|[+-]\d{2}:?\d{2})?$/;
+/** The name of a secret in Google Secret Manager,
+ * `projects/<p>/secrets/<name>[/versions/<v>]`: where a secret lives,
+ * not what it is. */
+const GOOGLE_SECRET_NAME = /^projects\/[\w.-]+\/secrets\/[\w.-]+(?:\/versions\/[\w.-]+)?$/;
+/** An AWS region, and the account an ARN names. */
+const AWS_REGION = '[a-z]{2}(?:-[a-z]+){1,2}-\\d';
+const AWS_ACCOUNT = '\\d{12}';
+/** An AWS ARN with all its parts, where a resource lives, not what it
+ * is: a real partition, a service, a real region or none (a global
+ * service such as IAM), a 12-digit account and a resource
+ * (`arn:aws:secretsmanager:us-east-1:123456789012:secret:db-AbCdEf`), or
+ * an S3 bucket, which has neither region nor account
+ * (`arn:aws:s3:::backups/db`). A value that only starts like one
+ * (`arn:aws:x:y::Hunter2`) is still a secret. */
+const AWS_ARN = new RegExp(
+  `^arn:${AWS_PARTITION}:(?:s3:::[\\w.-]{3,63}(?:/\\S*)?|[a-z0-9-]{2,32}:(?:${AWS_REGION})?:${AWS_ACCOUNT}:[\\w./:+=@,*-]+)$`,
+);
+
+/** True when `value`, after a key of kind `kind`, names where a secret
+ * lives (a Google Secret Manager name, an AWS ARN), not the secret.
+ * Never after a password key: a password may be written in that shape
+ * (`projects/p/secrets/Hunter22`). */
+function namesSecretResource(kind: CredentialValue, value: string): boolean {
+  if (kind === 'password') return false;
+  return GOOGLE_SECRET_NAME.test(value) || AWS_ARN.test(value);
+}
 const LETTER = /[A-Za-z]/;
 const DIGIT = /\d/;
 /** Characters a key is written with. */
 const KEY_CHAR = /[A-Za-z0-9_.-]/;
 
-/** True when `value` is a literal, not a reference, call, placeholder, type, path, URL or UUID. */
+/** True when `value` is a literal, not a reference, call, placeholder,
+ * type, path, URL or UUID. */
 export function isCredentialLiteral(value: string): boolean {
   if (NOT_LITERAL_START.test(value) || value.includes('(')) return false;
   if (DOTTED_REFERENCE.test(value) || SUBSCRIPT.test(value) || URL_SCHEME.test(value)) return false;
@@ -102,10 +146,13 @@ export function isCredentialLiteral(value: string): boolean {
 /** True when `value` is a variable named for a credential (`hashedPassword`,
  * `new_password`, `accessToken`): code passing one on, not its value. */
 function isCredentialVariable(value: string): boolean {
-  return WORD_IDENTIFIER.test(value) && credentialKeyValue(value) !== null;
+  return WORD_IDENTIFIER.test(value) && credentialNameValue(value) !== null;
 }
 
-/** True when `value` reads as a file path. */
+/** True when `value` reads as a file path: relative (`./`, `../`, `~/`),
+ * on a drive (`C:\\`), or absolute with two or more named segments
+ * (`/usr/local/bin/tool`; base64 can start with a `/`, but its segments
+ * mix cases at random). */
 function isPathShaped(value: string): boolean {
   if (RELATIVE_PATH.test(value)) return true;
   if (!ABSOLUTE_PATH.test(value)) return false;
@@ -113,6 +160,12 @@ function isPathShaped(value: string): boolean {
     .split('/')
     .filter((s) => s.length > 0)
     .every((s) => PATH_SEGMENT.test(s));
+}
+
+/** True when `sep` separates the key `rawKey` from its value: a
+ * separator such as `=` or `:`, or blanks after a `--flag`. */
+function separatesKeyAndValue(sep: string, rawKey: string): boolean {
+  return sep.trim() !== '' || rawKey.startsWith(LONG_FLAG);
 }
 
 /** True when `value` is long enough, and varied enough, for a `kind` value. */
@@ -141,12 +194,69 @@ function fieldSpan(kind: CredentialValue, m: RegExpExecArray, text: string): Rec
   if (words === undefined || sep === undefined || value === undefined) return null;
   const rawKey = keyBefore(text, m.index, m.index + words.length);
   const key = rawKey.replace(FLAG_PREFIX, '');
-  if (sep.trim() === '' && !rawKey.startsWith(LONG_FLAG)) return null;
   if (credentialKeyValue(key) !== kind) return null;
-  if (!fitsValue(kind, value) || !isCredentialLiteral(value)) return null;
   const end = m.index + m[0].length;
-  return { start: end - value.length, end };
+  return valueSpan({ kind, key, rawKey, sep }, text, end - value.length, value);
 }
+
+/** A field's key as read: the kind of value it names, as written and
+ * without a flag's dashes, and the separator before the value. */
+interface FieldKey {
+  readonly kind: CredentialValue;
+  readonly key: string;
+  readonly rawKey: string;
+  readonly sep: string;
+}
+
+/** The span of `value`, at `start` after the key `field`, or `null`
+ * when it is no credential for that key. */
+function valueSpan(
+  field: FieldKey,
+  text: string,
+  start: number,
+  value: string,
+): RecognizerSpan | null {
+  const { kind, key, rawKey, sep } = field;
+  const quoted = isCharAt(text, start - 1, QUOTES);
+  if (!separatesKeyAndValue(sep, rawKey)) return null;
+  if (!fitsValue(kind, value) || !isCredentialLiteral(value)) return null;
+  const judged = quoted ? quotedContent(text, start, value) : value;
+  if (namesSecretResource(kind, judged)) return null;
+  if (endsInTokenOrSession(key) && ISO_TIMESTAMP.test(judged)) return null;
+  if (namesPasswordUiAction(key) && UI_STATE_WORDS.has(judged.toLowerCase())) return null;
+  return { start, end: start + value.length };
+}
+
+/** What a quote opened right before `start` holds, up to its closing
+ * quote within {@link MAX_VALUE_CHARS}, or `value` when none closes it.
+ * A value is left readable for its shape (a timestamp, a state word, a
+ * secret's name) only when all it holds has that shape: the part before
+ * the first `&` or `;` of `"visible&x=…"` is no state word. */
+function quotedContent(text: string, start: number, value: string): string {
+  const quote = text.charAt(start - 1);
+  const close = text.slice(start, start + MAX_VALUE_CHARS + 1).indexOf(quote);
+  return close < 0 ? value : text.slice(start, start + close);
+}
+
+/** Values of a flag or a state, any case: after an interface-action
+ * key (`showPassword: visible`), the state of a control, not a password. */
+const UI_STATE_WORDS: ReadonlySet<string> = new Set([
+  'true',
+  'false',
+  'yes',
+  'no',
+  'on',
+  'off',
+  'visible',
+  'hidden',
+  'enabled',
+  'disabled',
+  'show',
+  'hide',
+  '0',
+  '1',
+]);
+const QUOTES = '"\'`';
 
 /** `Recognizer.span` hook of `core:password-field`. */
 export function passwordFieldSpan(m: RegExpExecArray, text: string): RecognizerSpan | null {
@@ -256,9 +366,9 @@ export function symmetricKeyFieldSpan(m: RegExpExecArray, text: string): Recogni
   const named = keyWithWordBefore(text, keyEnd - rawKey.length, key);
   if (NOT_SECRET_KEY.test(named) || namesInterfaceTextOrPage(named)) return null;
   if (credentialKeyValue(key) !== null) return null;
-  if (sep.trim() === '' && !rawKey.startsWith(LONG_FLAG)) return null;
-  if (isNamedPath(value) || !isSymmetricKey(value)) return null;
   const end = m.index + m[0].length;
+  if (!separatesKeyAndValue(sep, rawKey)) return null;
+  if (isNamedPath(value) || !isSymmetricKey(value)) return null;
   const prefix = value.startsWith(BASE64_PREFIX) ? BASE64_PREFIX.length : 0;
   return { start: end - value.length + prefix, end };
 }

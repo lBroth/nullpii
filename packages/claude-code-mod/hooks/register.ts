@@ -86,6 +86,16 @@ const SHUTDOWN_PATH = '/v1/sidecar/shutdown';
  * of the address, and how often it looks. */
 const SHUTDOWN_WAIT_MS = 15_000;
 const SHUTDOWN_POLL_MS = 250;
+/** Looks in a row (2 s at `SHUTDOWN_POLL_MS`) that must meet a failure
+ * waiting does not change before the wait for that address ends early: a
+ * sidecar on its way out can answer the challenge 503 for a moment as its
+ * server closes, which reads like another program at the address. */
+const LASTING_LOOKS = 8;
+/** The debug line when that wait ended early. */
+const WAIT_ENDED_LASTING =
+  'nullpii: stopped waiting for the older sidecar to stop: the address keeps answering in a way waiting does not change';
+/** The sidecar's answer to a request whose token it refuses. */
+const UNAUTHORIZED = 401;
 /** The start-up phases of a sidecar whose start is over, either way: only
  * such a sidecar may be replaced. */
 const SETTLED_PHASES: ReadonlySet<string> = new Set(['ready', 'failed']);
@@ -1022,14 +1032,58 @@ async function waitForSidecar($, closingAtStart: boolean): Promise<void> {
   gaveUp($, phase === 'installing' || phase === undefined ? NOT_STARTED : notReadyLine());
 }
 
-/** Whether nothing answers at the sidecar address any more. */
-async function addressFree($): Promise<boolean> {
-  try {
-    await request($, 'GET', STATUS_PATH);
-    return false;
-  } catch (err) {
-    return err instanceof Error && err.message === UNREACHABLE;
+/** What one look at the sidecar address finds while an older sidecar
+ * stops: `free` when nothing answers any more; else whether the failure is
+ * one waiting does not change (`lastingFailure`), and the reason, in the
+ * mod's own words, when the look failed. */
+interface AddressLook {
+  readonly free: boolean;
+  readonly lasting: boolean;
+  readonly reason?: string;
+}
+
+/** The look at the sidecar address when it still answers. */
+const ADDRESS_HELD: AddressLook = { free: false, lasting: false };
+
+/** The look at the sidecar address when its status request failed with `err`. */
+function failedLook(err: unknown): AddressLook {
+  if (err instanceof Error && err.message === UNREACHABLE) return { free: true, lasting: false };
+  return { free: false, lasting: lastingFailure(err), reason: shownReason(failureOf(err)) };
+}
+
+/** A failure at the sidecar address that waiting does not change: the
+ * process there cannot prove it holds the token (another program took the
+ * address, or a sidecar with another token), or it refuses the token. */
+function lastingFailure(err: unknown): boolean {
+  return (err instanceof Error && err.message === NOT_SIDECAR) || isStatus(err, UNAUTHORIZED);
+}
+
+/**
+ * Wait, up to `SHUTDOWN_WAIT_MS`, for the older sidecar asked to stop to
+ * let go of the address. A lasting failure (`lastingFailure`) seen on
+ * `LASTING_LOOKS` looks in a row ends the wait early: the session start
+ * that follows meets it too and says why on the band. Each new reason goes
+ * to the debug log once, in the mod's own words, never the token.
+ */
+async function waitForAddress($): Promise<void> {
+  const deadline = (await $.clock.now()) + SHUTDOWN_WAIT_MS;
+  let logged: string | undefined;
+  let lastingInRow = 0;
+  while ((await $.clock.now()) < deadline) {
+    const look = await request($, 'GET', STATUS_PATH).then(() => ADDRESS_HELD, failedLook);
+    if (look.free) return;
+    if (look.reason !== undefined && look.reason !== logged) {
+      logged = look.reason;
+      $.ui.log(`nullpii: the sidecar address is not free: ${logged}`, { to: 'debug' });
+    }
+    lastingInRow = look.lasting ? lastingInRow + 1 : 0;
+    if (lastingInRow >= LASTING_LOOKS) {
+      $.ui.log(WAIT_ENDED_LASTING, { to: 'debug' });
+      return;
+    }
+    await $.clock.sleep(SHUTDOWN_POLL_MS);
   }
+  $.ui.log('nullpii: the older sidecar did not stop in time', { to: 'debug' });
 }
 
 /**
@@ -1064,12 +1118,7 @@ async function replaceOlderSidecar($, autostart: boolean): Promise<void> {
     return;
   }
   startReplacedOne = true;
-  const deadline = (await $.clock.now()) + SHUTDOWN_WAIT_MS;
-  while ((await $.clock.now()) < deadline) {
-    if (await addressFree($)) return;
-    await $.clock.sleep(SHUTDOWN_POLL_MS);
-  }
-  $.ui.log('nullpii: the older sidecar did not stop in time', { to: 'debug' });
+  await waitForAddress($);
 }
 
 /** Send the policy file contents `config` to the sidecar, which writes

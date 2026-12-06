@@ -363,7 +363,7 @@ describe('runRecognizers', () => {
       const padded = [head, pemLine, 'QQ=='].join('\n');
       expect(run(`${padded}\nnext`)).toEqual([padded]);
       const heredoc = [head, pemLine, pemLine].join('\n');
-      expect(run(`cat > id <<EOF\n${heredoc}\nEOF\n`)).toEqual([heredoc]);
+      expect(run(`cat > id <<EOF\n${heredoc}\nEOF\nchmod 600 id\n`)).toEqual([heredoc]);
     });
 
     it('catches PEM body lines and the trailer when the header is cut off', async () => {
@@ -376,6 +376,80 @@ describe('runRecognizers', () => {
       // The first visible line can follow other text on its line.
       const block = [pemLine, pemLine, foot].join('\n');
       expect(run(`  "private_key": "${block}`)).toEqual([block]);
+    });
+
+    it('masks the short piece of a line where the text cuts a PEM block off', async () => {
+      const run = await partial();
+      const head = pemMarker('BEGIN', 'PRIVATE KEY');
+      const foot = pemMarker('END', 'PRIVATE KEY');
+      // Trailer cut off: the last piece ends the text, the string or the
+      // indented block holding the key.
+      for (const piece of ['Q1w', 'QQQQQQQQQQQQQqQ', 'a+b/9', 'aBc', 'Ab3dE']) {
+        const block = [head, pemLine, pemLine, piece].join('\n');
+        expect(run(block), piece).toEqual([block]);
+      }
+      // A final newline still ends the text.
+      for (const end of ['\n', '\r\n', '\n  \n']) {
+        const block = [head, pemLine, 'Ab3'].join('\n');
+        expect(run(`${block}${end}`), JSON.stringify(end)).toEqual([block]);
+        const tail = ['Ab3', pemLine, foot].join('\n');
+        expect(run(`${end}${tail}`), JSON.stringify(end)).toEqual([tail]);
+      }
+      const escaped = [head, pemLine, 'Q1w'].join('\\n');
+      expect(run(`{"key": "${escaped}"}`)).toEqual([escaped]);
+      // A literal line break before the closing quote still ends the string.
+      for (const lineBreak of ['\\n', '\\r\\n']) {
+        expect(run(`{"key": "${escaped}${lineBreak}"}`), lineBreak).toEqual([escaped]);
+      }
+      const yamlEnd = [`  ${head}`, `  ${pemLine}`, '  Ab1/c'].join('\n');
+      expect(run(`key: |\n${yamlEnd}\nnext: x`)).toEqual([yamlEnd.trimStart()]);
+      // Header cut off: the first piece starts the text, the string or the
+      // indented block holding the key.
+      for (const piece of ['w9X', 'qQQQQQQQQQQQQQQ', '+b/']) {
+        const block = [piece, pemLine, foot].join('\n');
+        expect(run(block), piece).toEqual([block]);
+      }
+      const indented = ['  Ab1', `  ${pemLine}`, `  ${foot}`].join('\n');
+      expect(run(`key: |\n${indented}`)).toEqual([indented.trimStart()]);
+      const atEdge = ['  bCd', `  ${pemLine}`, `  ${foot}`].join('\n');
+      expect(run(atEdge)).toEqual([atEdge.trimStart()]);
+    });
+
+    it('leaves a short line or word next to a cut-off PEM block readable', async () => {
+      const run = await partial();
+      const head = pemMarker('BEGIN', 'PRIVATE KEY');
+      const foot = pemMarker('END', 'PRIVATE KEY');
+      const body = [head, pemLine, pemLine].join('\n');
+      expect(run(`${body}\nEOF\nls`)).toEqual([body]);
+      expect(run(`cat > k <<EOF2\n${body}\nEOF2\nls`)).toEqual([body]);
+      expect(run(`${body}\n2024-01-01 10:00 next`)).toEqual([body]);
+      // A piece followed by other lines is not told from text: left in clear.
+      expect(run(`${body}\nAb1/cd\n[log truncated]`)).toEqual([body]);
+      const flat = [head, pemLine, pemLine].join(' ');
+      expect(run(`${flat} v2 is the key`)).toEqual([flat]);
+      // Nor a word on the line of a flattened key, at the edge of the text too.
+      for (const word of ['ok', 'v2', 'ok\n']) {
+        expect(run(`${flat} ${word}`), word).toEqual([flat]);
+      }
+      const flatTail = [pemLine, pemLine, foot].join(' ');
+      expect(run(`ok ${flatTail}`)).toEqual([flatTail]);
+      expect(run(`${[head, pemLine, 'Ab3', foot].join(' ')}`).length).toBe(0);
+      const tail = [pemLine, foot].join('\n');
+      expect(run(`Build OK\nDone\n${tail}`)).toEqual([tail]);
+      expect(run(`ls -la\nv2\n${tail}`)).toEqual([tail]);
+      // At the edge of the text, a word of one case or a capitalised one
+      // is text too.
+      for (const word of ['done', 'Yes', 'Next', 'The']) {
+        expect(run(`${word}\n${tail}`), word).toEqual([tail]);
+        expect(run(`${body}\n${word}`), word).toEqual([body]);
+      }
+      // A version tag, or a piece of one or two characters, is text there too.
+      for (const word of ['v2', 'v1.2', 'V10', '12', 'ok']) {
+        expect(run(`${word}\n${tail}`), word).toEqual([tail]);
+      }
+      expect(run(`${body}\ndone\n`)).toEqual([body]);
+      expect(run(`${body}\nEOF`)).toEqual([body]);
+      expect(run(`at 10:00:01\n${tail}`)).toEqual([tail]);
     });
 
     it('walks an indented block, its encryption headers and an armor blank line', async () => {
@@ -458,6 +532,103 @@ describe('runRecognizers', () => {
       }
     });
 
+    it('masks a userinfo password that only starts like a placeholder', async () => {
+      const run = await only('core:url-userinfo-password');
+      for (const value of ['mydog1990x', 'Theodore1987', 'some1-pass2x', 'mymonkey', 'TheBypass']) {
+        expect(run(`postgres://app:${value}@db.example/app`), value).toEqual([value]);
+      }
+    });
+
+    it('masks a userinfo password up to the last @ before the host', async () => {
+      const run = await only('core:url-userinfo-password');
+      const withAt = ['p', '@', 'ssw0rd-Fake9'].join('');
+      const twoAts = ['ab', '@', 'cd#ef', '@', 'gh1'].join('');
+      expect(run(`postgres://app:${withAt}@db.internal/x`)).toEqual([withAt]);
+      expect(run(`amqp://bus:${twoAts}@mq.example:5672`)).toEqual([twoAts]);
+      expect(run(`redis://:${withAt}@cache.example?mail=ops@team.example`)).toEqual([withAt]);
+      expect(run(`ftp://app:${password}@files.example/inbox@2024`)).toEqual([password]);
+      // An @ then a host and a : ends the userinfo there: the first @ does, as before.
+      expect(run('amqp://bus:ab@cd:ef@gh1@mq.example')).toEqual(['ab']);
+      const pw = ['Xy9Kq2', 'Lm'].join('');
+      expect(run(`git+ssh://u:${pw}@host:repo@v1.2`)).toEqual([pw]);
+      // When the password read is no literal, the one up to the first @ is.
+      expect(run(`pg://u:${pw}@your_password_here@db.example/x`)).toEqual([pw]);
+      // A user name may hold # or ?, as before.
+      for (const user of ['user#1', 'us?er']) {
+        expect(run(`ftp://${user}:${pw}@host.example/x`), user).toEqual([pw]);
+      }
+      // Markup or a pipe after the host ends the authority.
+      const at = ['Pa', '@', 'ss'].join('');
+      for (const text of [
+        `[db](pg://u:${at}@db.example.com)`,
+        `(pg://u:${at}@db.example.com)`,
+        `pg://u:${at}@db.example.com|grep x`,
+        `pg://u:${at}@db.example.com&next`,
+      ]) {
+        expect(run(text), text).toEqual([at]);
+      }
+      // Never across a blank, real or escaped.
+      expect(run(`postgres://u:${pw}@db\tother@x.example`)).toEqual([pw]);
+      expect(run(`postgres://u:${pw}@db\\tother@x.example`)).toEqual([pw]);
+    });
+
+    it('masks a userinfo password with an unencoded # or ?, and no query after a host', async () => {
+      const run = await only('core:url-userinfo-password');
+      const hash = ['Tr0ub', '4dor#', '3Fake'].join('');
+      const question = ['abc', '?', '123xyz'].join('');
+      const both = ['S3cr', '#t?', 'Pw'].join('');
+      expect(run(`DATABASE_URL=postgres://u:${hash}@db/app`)).toEqual([hash]);
+      expect(run(`mysql://root:${question}@localhost/db`)).toEqual([question]);
+      expect(run(`redis://:${both}@cache:6379`)).toEqual([both]);
+      expect(run(`postgres://u:${hash}@db.example?to=ops@team.example`)).toEqual([hash]);
+      const amp = ['p', '@', 'ss#word9'].join('');
+      expect(run(`postgres://u:${amp}@db.example/x`)).toEqual([amp]);
+      for (const url of [
+        'https://host.example/p?email=a@b.example',
+        'https://user@host.example?x=y:z@w.example',
+      ]) {
+        expect(run(url), url).toEqual([]);
+      }
+      // A port then a query reads as a password, as before 0.6.0: digits then
+      // `?` cannot be told from one (`app:12345?a=Hunter2@db`).
+      expect(run('https://host.example:8080?email=a@b.example')).toEqual(['8080?email=a']);
+      for (const pw of [
+        ['12345', '?a=Hunter2'],
+        ['2024', '?Spring!'],
+        ['123', '#Abc'],
+        ['12345', '?xyzXYZ'],
+        ['8443', '#frag'],
+      ].map((parts) => parts.join(''))) {
+        expect(run(`postgres://app:${pw}@db.example/app`), pw).toEqual([pw]);
+      }
+    });
+
+    it('ends a userinfo password at a host and what ends an authority, however far the text runs', async () => {
+      const run = await only('core:url-userinfo-password');
+      const pw = ['s3cret', 'Pw9'].join('');
+      expect(run(`redis://:${pw}@cache:6379,${'a'.repeat(260)}`)).toEqual([pw]);
+      const env = `REDIS=redis://:${pw}@cache:6379${'\\nKEY_AAAA=valuevaluevalue'.repeat(14)}\\nEND`;
+      expect(run(env)).toEqual([pw]);
+      expect(run(`postgres://u:${pw}@db,user=bob@corp.example end`)).toEqual([pw]);
+      expect(run(`"env":"DB=postgres://u:${pw}@db\\nADMIN=ops@corp.example\\nX=1"`)).toEqual([pw]);
+      expect(run(`postgres://u:${pw}@host.example?to=a@b.example`)).toEqual([pw]);
+      expect(run(`postgres://u:${pw}@[::1]:5432/app`)).toEqual([pw]);
+      // With no host after any @ in reach, the first @ ends it, as before.
+      const comma = ['p,ss', 'Word9'].join('');
+      expect(run(`postgres://u:${comma}@db`)).toEqual([comma]);
+      // With no host after an @ in reach, the reading before 0.6.0 applies,
+      // escaped line breaks included: a password may hold a literal \n.
+      expect(run(`postgres://u:${pw}\\nX=a@b.example`)).toEqual([`${pw}\\nX=a`]);
+      for (const raw of [
+        ['p', '\\n', 'ass99'],
+        ['pa', '\\r', 'ss99'],
+        ['a', '\\\\n', 'b12'],
+      ]) {
+        const value = raw.join('');
+        expect(run(`postgres://app:${value}@db.example.com/x`), value).toEqual([value]);
+      }
+    });
+
     it('leaves a userinfo password that is a reference or a mask readable', async () => {
       const run = await only('core:url-userinfo-password');
       for (const url of [
@@ -492,7 +663,7 @@ describe('runRecognizers', () => {
       }
     });
 
-    it('masks a Bearer token, not a word or a template', async () => {
+    it('masks a Bearer token, a path-shaped one included, not a word or a template', async () => {
       const run = await only('core:bearer-token');
       expect(run(`Authorization: Bearer ${token}`)).toEqual([token]);
       expect(run(`curl -H "authorization: bearer ${token}=" ...`)).toEqual([`${token}=`]);
@@ -505,6 +676,9 @@ describe('runRecognizers', () => {
       ]) {
         expect(run(text), text).toEqual([]);
       }
+      // A token's characters include /: a value shaped like a path is masked.
+      const slashed = ['/Ab1cdefghijk', 'lmnop/Qr'].join('');
+      expect(run(`Authorization: Bearer ${slashed}`)).toEqual([slashed]);
     });
 
     it('masks an unsigned or signature-less JWT', async () => {
@@ -529,8 +703,113 @@ describe('runRecognizers', () => {
         const blob = Buffer.from(json).toString('base64');
         expect(run(`  .dockerconfigjson: ${blob}\n`)).toEqual([blob]);
       }
+      // Right after an env variable's =, on one line or wrapped.
+      const blob = Buffer.from(JSON.stringify(auths)).toString('base64');
+      expect(run(`DOCKER_AUTH_CONFIG=${blob}`)).toEqual([blob]);
+      expect(run(`export DOCKER_AUTH_CONFIG=${blob}\n`)).toEqual([blob]);
+      const wrapped = (blob.match(/.{1,76}/g) ?? []).join('\n');
+      expect(run(`DOCKER_AUTH_CONFIG=${wrapped}\nnext`)).toEqual([wrapped]);
+      // Not right after base64 padding.
+      expect(run(`QUJDRA==${blob}`)).toEqual([]);
       const other = Buffer.from(JSON.stringify({ name: 'x' })).toString('base64');
       expect(run(`config: ${other}`)).toEqual([]);
+    });
+
+    it('masks a base64 Docker registry config wrapped at 76 or 64 characters, every line', async () => {
+      const run = await only('core:docker-config-auth');
+      const auth = Buffer.from(`ci:${password}`).toString('base64');
+      const auths = { auths: { 'registry.example': { auth }, 'mirror.example': { auth } } };
+      const blob = Buffer.from(JSON.stringify(auths, null, 2)).toString('base64');
+      const lines = (b64: string, width: number): string[] =>
+        b64.match(new RegExp(`.{1,${width}}`, 'g')) ?? [];
+      for (const width of [76, 64]) {
+        for (const eol of ['\n', '\r\n']) {
+          const wrapped = lines(blob, width).join(eol);
+          expect(wrapped.split(eol).length).toBeGreaterThan(2);
+          expect(run(`$ base64 config.json${eol}${wrapped}${eol}$ next`), `${width}`).toEqual([
+            wrapped,
+          ]);
+        }
+      }
+      // Indented alike in a YAML block scalar, or apart by a literal \n in a JSON string.
+      const yaml = lines(blob, 76).join('\n    ');
+      expect(run(`data:\n  .dockerconfigjson: |\n    ${yaml}\n  kind: x`)).toEqual([yaml]);
+      for (const escaped of ['\\n', '\\r\\n']) {
+        const json = lines(blob, 76).join(escaped);
+        expect(run(`{"config":"${json}"}`), escaped).toEqual([json]);
+      }
+      // A first line of another width is a whole config: the next line is not taken.
+      const oneLine = Buffer.from(JSON.stringify(auths)).toString('base64');
+      expect(run(`${oneLine}\nQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=`)).toEqual([oneLine]);
+    });
+
+    it('finds no IPv6 address inside an AWS ARN, and still finds one elsewhere', async () => {
+      const compressed = await only('core:ipv6-compressed');
+      const full = await only('core:ipv6-full');
+      for (const arn of [
+        'arn:aws:iam::123456789012:role/x',
+        'arn:aws:s3:::bucket',
+        'arn:aws:ec2::123456789012:x',
+        'secret: arn:aws:x::123456789012:Zq8Xk2',
+        'arn:aws-cn:ec2:cn-north-1:123456789012:instance/i-1',
+      ]) {
+        expect(compressed(arn), arn).toEqual([]);
+      }
+      expect(full('arn:aws:svc:region:1:2:3:4:5:6:7:8')).toEqual([]);
+      // Not a partition: read as before.
+      expect(compressed('arn:awsx:iam::cafe::1')).toEqual(['::cafe']);
+      // Loopback, link-local and documentation addresses still match the
+      // pattern (a later filter leaves them readable, as before).
+      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
+      const pattern = DEFAULT_RECOGNIZERS.find((x) => x.id === 'core:ipv6-compressed')?.pattern;
+      expect(pattern).toBeDefined();
+      const raw = (text: string) => (pattern ? text.match(pattern) : null);
+      expect(raw('host ::1 up')).toEqual(['::1']);
+      expect(raw('addr fe80::1 up')).toEqual(['fe80::']);
+      expect(raw('addr 2001:db8::1 up')).toEqual(['2001:db8::']);
+      expect(compressed('see arn:aws:iam::123456789012:role/x from 2a00:1450::1')).toEqual([
+        '2a00:1450::',
+      ]);
+      expect(full('x 2a00:1450:0:0:0:0:0:1 y')).toEqual(['2a00:1450:0:0:0:0:0:1']);
+    });
+
+    it('takes a short last line of a wrapped Docker config only when it ends the base64', async () => {
+      const run = await only('core:docker-config-auth');
+      const auth = Buffer.from(`ci:${password}`).toString('base64');
+      const json = (pad: string) =>
+        JSON.stringify({ auths: { 'registry.example': { auth, email: `ci${pad}@ops.example` } } });
+      // A word on the line after the config is not taken, whatever the width.
+      // 57 bytes encode to one 76-character line, with no padding.
+      const pads = Array.from({ length: 57 }, (_, n) => 'a'.repeat(n));
+      const exact = pads
+        .map((pad) => Buffer.from(json(pad)).toString('base64'))
+        .find((b) => b.length % 76 === 0);
+      expect(exact).toBeDefined();
+      const block = (exact?.match(/.{76}/g) ?? []).join('\n');
+      expect(run(`cat <<EOF | base64 -d\n${block}\nEOF\necho done`)).toEqual([block]);
+      const first = block.slice(0, 76);
+      expect(run(`${first}\ndone\n$ ls`)).toEqual([first]);
+      // At the end of the text too: a word of one case is not a cut piece.
+      expect(run(`X=${first}\ndone\n`)).toEqual([first]);
+      expect(run(`${first}\nEOF`)).toEqual([first]);
+      // Nor a capitalised word; a lower-case letter then an upper-case one is.
+      for (const word of ['Yes', 'Next', 'Done']) {
+        expect(run(`${first}\n${word}`), word).toEqual([first]);
+      }
+      expect(run(`${first}\naBc`)).toEqual([`${first}\naBc`]);
+      // An unpadded last line that closes the JSON is the config's.
+      const unpadded = pads
+        .map((pad) => Buffer.from(json(pad)).toString('base64'))
+        .find((b) => !b.endsWith('=') && b.length % 76 !== 0);
+      expect(unpadded).toBeDefined();
+      const wrapped = (unpadded?.match(/.{1,76}/g) ?? []).join('\n');
+      expect(run(`${wrapped}\nnext`)).toEqual([wrapped]);
+      // At the end of the text, a cut can leave any piece of the last line.
+      const cut = wrapped.slice(0, wrapped.lastIndexOf('\n') + 4);
+      expect(run(`${cut}\nnext`)).toEqual([cut.slice(0, -4)]);
+      for (const end of ['', '\n', '\r\n']) {
+        expect(run(`${cut}${end}`), JSON.stringify(end)).toEqual([cut]);
+      }
     });
   });
 

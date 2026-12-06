@@ -24,6 +24,13 @@ const ADVERSARIAL_UNITS = [
   'Basic ',
   'Bearer a1',
   'eyJ',
+  // Base64 Docker configs wrapped at 76 and 64 characters.
+  `eyJhdXRocyI6${'Q'.repeat(64)}\n`,
+  `eyJhdXRocyI6${'Q'.repeat(52)}\n`,
+  `${'Q'.repeat(76)}\n`,
+  `eyJhdXRocyI6${'Q'.repeat(64)}\\n`,
+  `    eyJhdXRocyI6${'Q'.repeat(64)}\n`,
+  `\n    ${'Q'.repeat(76)}`,
   // The key words and separators of the field recognizers.
   'password',
   'password=',
@@ -95,6 +102,8 @@ describe('the partial PEM walk runs in linear time', () => {
   for (const [name, unit] of [
     ['headers', `${marker('BEGIN', 'PRIVATE KEY')}\n`],
     ['headers and lines', `${marker('BEGIN', 'PRIVATE KEY')}\n${line}\n`],
+    ['headers, lines and short pieces', `${marker('BEGIN', 'PRIVATE KEY')}\n${line}\nQ1\n`],
+    ['short pieces, lines and trailers', `Q1\n${line}\n${marker('END', 'PRIVATE KEY')}\n`],
     ['headers and spaced lines', `${marker('BEGIN', 'PRIVATE KEY')} ${line} `],
     ['headers and escaped lines', `${marker('BEGIN', 'PRIVATE KEY')}\\n${line}`],
     ['encryption headers', `${marker('BEGIN', 'RSA PRIVATE KEY')}\nProc-Type: 4,ENCRYPTED\n`],
@@ -148,6 +157,38 @@ describe('the field recognizers run in linear time', () => {
       expect(fields).toHaveLength(3);
       const t0 = performance.now();
       runRecognizers(text, fields, []);
+      expect(performance.now() - t0).toBeLessThan(MAX_INPUT_BUDGET_MS);
+    });
+  }
+});
+
+// A text with a match every few characters gives hundreds of thousands
+// of spans: they must be gathered without spreading them into one call,
+// which overflows the stack.
+describe('all default recognizers on a text full of matches', () => {
+  for (const unit of ['a::', '::1 ']) {
+    it(`on ${MAX_INPUT_CHARS} characters of ${JSON.stringify(unit)}`, () => {
+      const text = unit.repeat(Math.ceil(MAX_INPUT_CHARS / unit.length)).slice(0, MAX_INPUT_CHARS);
+      const t0 = performance.now();
+      expect(() => runRecognizers(text, DEFAULT_RECOGNIZERS, [])).not.toThrow();
+      expect(performance.now() - t0).toBeLessThan(MAX_INPUT_BUDGET_MS);
+    });
+  }
+});
+
+// The fast path (`matchAnchored`) runs a pattern at each place its
+// literal prefix occurs: from there, a pattern that is not sticky scans
+// on to the end of the text, quadratic when the prefix repeats.
+describe('the literal-prefix fast path runs in linear time', () => {
+  const jwts = DEFAULT_RECOGNIZERS.filter(
+    (r) => r.id === 'core:jwt' || r.id === 'core:jwt-unsigned',
+  );
+  for (const unit of ['eyJ ', 'eyJ', 'eyJaaaaaaaa.eyJ ']) {
+    it(`on ${MAX_INPUT_CHARS} characters of ${JSON.stringify(unit)}`, () => {
+      const text = unit.repeat(Math.ceil(MAX_INPUT_CHARS / unit.length)).slice(0, MAX_INPUT_CHARS);
+      expect(jwts).toHaveLength(2);
+      const t0 = performance.now();
+      runRecognizers(text, jwts, []);
       expect(performance.now() - t0).toBeLessThan(MAX_INPUT_BUDGET_MS);
     });
   }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { isCharAt, mayBeCutPiece, onlyBlanksAfter, onlyBlanksBefore } from './text-edges.js';
 import type { RecognizerSpan } from './types/index.js';
 
 /**
@@ -11,10 +12,12 @@ import type { RecognizerSpan } from './types/index.js';
  *
  * A body line is a base64 run (RFC 7468 §3, RFC 4716 §3, RFC 4880 §6.2)
  * of at least {@link MIN_LINE_CHARS} characters. Only the line that ends
- * the body may be shorter: the one before the trailer, or one that ends
- * in `=` padding. Lines are separated by a newline, a literal `\n` (a key
- * in a JSON string or an env file), or a single space (a key flattened
- * onto one line), the same separator throughout the block. Every line
+ * the body may be shorter: the one before the trailer, one that ends in
+ * `=` padding, or the piece of a line where the text cuts the block off
+ * (see {@link isCutOffPiece}). Lines are separated by a newline, a
+ * literal `\n` (a key in a JSON string or an env file), or a single space
+ * (a key flattened onto one line), the same separator throughout the
+ * block. Every line
  * has the indentation of the first one (a key in a YAML block scalar).
  * After a header, `Proc-Type:` and `DEK-Info:` lines (RFC 1421, legacy
  * encrypted OpenSSL keys) and OpenPGP armor headers (RFC 4880 §6.2) may
@@ -47,6 +50,9 @@ const HEADER_NAMES = [
 ];
 const HEADER_NAME_END = ': ';
 const PADDING = '=';
+const TRAILING_PADDING = /=+$/;
+/** Quotes that close a string holding a key (`"-----BEGIN …\\n…"`). */
+const STRING_QUOTES = '"\'`';
 /** Most `=` a base64 run ends in. */
 const MAX_PADDING = 2;
 
@@ -58,6 +64,10 @@ const ESCAPED_CRLF = '\\r\\n';
 const SPACE = ' ';
 
 type Separator = 'newline' | 'escaped' | 'space';
+/** The separator of a key flattened onto one line: a short run there
+ * shares its line with the key or with text, so only a marker next to
+ * it makes it the key's. */
+const FLATTENED: Separator = 'space';
 
 /** What a forward or backward walk found: where the body starts and
  * ends, and whether it is a block the full-block recognizer matches. */
@@ -125,15 +135,16 @@ function walkForward(text: string, from: number, trailer: string): Walk | null {
     }
     headers = false;
     const run = text.slice(content, base64RunEnd(text, content));
-    const padded = run.endsWith('=');
-    const long = run.replace(/=+$/, '').length >= MIN_LINE_CHARS;
-    if (!long && !padded) break;
+    const padded = run.endsWith(PADDING);
+    const long = run.replace(TRAILING_PADDING, '').length >= MIN_LINE_CHARS;
+    const short = !long && !padded;
+    if (short && !(keyMaterial && isLastPiece(text, content, run, depth, kind, trailer))) break;
     if (long) keyMaterial = true;
     if (NON_LETTER_BASE64.test(run)) sawKeyChar = true;
     pos = content + run.length;
     end = pos;
-    // Padding ends the body.
-    if (padded) break;
+    // Padding, or a short line, ends the body.
+    if (padded || short) break;
   }
   return {
     start: from,
@@ -168,19 +179,124 @@ function walkBackward(text: string, to: number, header: string): Walk | null {
     const runEnd = pos - sep;
     const runStart = base64RunStartBefore(text, runEnd, kind);
     const run = text.slice(runStart, runEnd);
-    const data = run.replace(/=+$/, '');
+    const data = run.replace(TRAILING_PADDING, '');
     const long = data.length >= MIN_LINE_CHARS;
-    // Only the line right before the trailer may be short or padded.
-    if (data.length === 0 || (!first && (!long || data.length !== run.length))) break;
+    // Only the line right before the trailer may be padded; it, and the
+    // first line of a block cut off before it, may be short.
+    if (data.length === 0 || (!first && data.length !== run.length)) break;
+    const short = !first && !long;
+    if (short && !(keyMaterial && isFirstPiece(text, runStart, run, depth, kind, header))) break;
     if (long) keyMaterial = true;
     if (NON_LETTER_BASE64.test(run)) sawKeyChar = true;
     start = runStart;
     first = false;
     if (runStart < depth.length || text.slice(runStart - depth.length, runStart) !== depth) break;
     pos = runStart - depth.length;
+    if (short) break;
   }
   const complete = text.endsWith(header, pos - separatorBefore(text, pos, kind));
   return { start, end: to, keyMaterial: keyMaterial && sawKeyChar, complete };
+}
+
+/**
+ * True when `run`, a base64 run shorter than a body line that starts at
+ * `from` after body lines indented by `depth`, is the body's last line:
+ * the trailer follows it, or it is the piece of a line where the text
+ * cuts the block off (see {@link isCutOffPiece}).
+ */
+function isLastPiece(
+  text: string,
+  from: number,
+  run: string,
+  depth: string,
+  kind: Separator,
+  trailer: string,
+): boolean {
+  const end = from + run.length;
+  if (run.length === 0) return false;
+  if (trailerAt(text, end, kind, trailer)) return true;
+  if (kind === FLATTENED) return false;
+  if (onlyBlanksAfter(text, end)) return mayBeCutPiece(run);
+  const edge = endsString(text, end) || endsIndentedBlock(text, end, depth, kind);
+  return edge && isCutOffPiece(run);
+}
+
+/** True when the string holding a key closes at `end`: a quote, or a
+ * literal `\\n` or `\\r\\n` then a quote (`…\\nAb3\\n"}`). */
+function endsString(text: string, end: number): boolean {
+  for (const lineBreak of ['', ESCAPED_LF, ESCAPED_CRLF]) {
+    if (text.startsWith(lineBreak, end) && isCharAt(text, end + lineBreak.length, STRING_QUOTES)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * True when `run`, a base64 run shorter than a body line that starts at
+ * `start` before body lines indented by `depth`, is the body's first
+ * line: the header comes before it, or it is the piece of a line where
+ * the text starts inside the block (see {@link isCutOffPiece}).
+ */
+function isFirstPiece(
+  text: string,
+  start: number,
+  run: string,
+  depth: string,
+  kind: Separator,
+  header: string,
+): boolean {
+  const lineStart = text.endsWith(depth, start) ? start - depth.length : start;
+  const sep = separatorBefore(text, lineStart, kind);
+  if (sep > 0 && text.endsWith(header, lineStart - sep)) return true;
+  if (kind === FLATTENED) return false;
+  if (onlyBlanksBefore(text, lineStart)) return mayBeCutPiece(run);
+  const edge =
+    isCharAt(text, start - 1, STRING_QUOTES) ||
+    (lineStart < start && startsIndentedBlock(text, lineStart - sep, depth, kind, sep));
+  return edge && isCutOffPiece(run);
+}
+
+/**
+ * True when a short run next to body lines, away from the text's edge,
+ * may be the piece of a key line that a cut left: it holds a digit, `+`
+ * or `/`. The callers take it only where the string or the indented
+ * block holding the key ends or starts (`…\\nAb3"`, a YAML block
+ * scalar); a short line among other lines of the same indentation
+ * (`EOF2` after a heredoc, `v2` before a block) stays readable, since
+ * nothing tells it from text. At the very start or end of the text
+ * (blanks and a final newline aside) a piece on a line of its own is
+ * taken when {@link mayBeCutPiece} reads it as one, a word of one case
+ * or a capitalised one (`done`, `EOF`, `Yes`) never; nor a word on the line of a key flattened onto
+ * one line.
+ */
+function isCutOffPiece(run: string): boolean {
+  return NON_LETTER_BASE64.test(run);
+}
+
+/** True when the indented block holding a body ends at the line break
+ * at `end`: the next line is indented less than `depth`. */
+function endsIndentedBlock(text: string, end: number, depth: string, kind: Separator): boolean {
+  if (kind !== 'newline' || depth.length === 0) return false;
+  const sep = separatorAt(text, end, kind);
+  if (sep === 0) return false;
+  const next = end + sep;
+  return indentEnd(text, next) - next < depth.length;
+}
+
+/** True when the indented block holding a body starts after the line
+ * that ends at `prevEnd` (before a separator of `sep` characters): that
+ * line is indented less than `depth`. */
+function startsIndentedBlock(
+  text: string,
+  prevEnd: number,
+  depth: string,
+  kind: Separator,
+  sep: number,
+): boolean {
+  if (kind !== 'newline' || depth.length === 0 || sep === 0) return false;
+  const prevStart = text.lastIndexOf(LF, prevEnd - 1) + 1;
+  return indentEnd(text, prevStart) - prevStart < depth.length;
 }
 
 /** Which separator follows a BEGIN marker at `i`, if any. */

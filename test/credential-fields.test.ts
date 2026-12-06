@@ -228,18 +228,26 @@ describe('core:password-field and core:token-field', () => {
     for (const [text, values] of cases) {
       expect(masked(text), text).toEqual(values);
     }
-    // A quoted value taken whole, with a pair inside: both spans, which the
-    // vault merges into one placeholder.
-    const inner = `abc&password=${pw}#1`;
-    const text = `password: "${inner}"`;
-    const spans = runRecognizers(text, DEFAULT_RECOGNIZERS, []);
-    expect(spans.map((sp) => sp.text)).toEqual([inner, pw]);
+    // A quoted value holding a pair is read as before 0.6.0: the pair's
+    // value gets a vault entry of its own, so a later echo of it is masked.
     const vault = new PiiVault();
     const id = vault.createSession();
-    const { sanitized } = vault.sanitize(text, spans, id);
-    expect(sanitized.match(/\{\{PII_/g)).toHaveLength(1);
-    expect(sanitized.startsWith('password: "{{PII_SECRET_0_')).toBe(true);
-    expect(sanitized.endsWith('}}"')).toBe(true);
+    const mask = (t: string) =>
+      vault.sanitize(t, runRecognizers(t, DEFAULT_RECOGNIZERS, []), id).sanitized;
+    const inner = ['Tr0ub4', 'dor3x'].join('');
+    const first = mask(`{"secret":"Hunter22x&password=${inner}"}`);
+    expect(first.startsWith('{"secret":"Hunter22x&password={{PII_SECRET_0_')).toBe(true);
+    expect(mask(`login with ${inner}`).startsWith('login with {{PII_SECRET_0_')).toBe(true);
+    const tokenEcho = mask(`{"password":"Xy9Kq2&token=${tok}"}`);
+    expect(tokenEcho.match(/\{\{PII_/g)).toHaveLength(2);
+    expect(mask(`echo ${tok}`)).not.toContain(tok);
+  });
+
+  it('end a value between \' or ` at a raw ", which closes the JSON string around it', () => {
+    const pw = ['Xy9Kq2', 'x'].join('');
+    expect(masked(`{"msg":"password='${pw}","note":"it's"}`)).toEqual([pw]);
+    expect(masked(`{"cmd":"mysql --password='${pw}","host":"o'brien"}`)).toEqual([pw]);
+    expect(masked(`{"cmd":"run --token=\`${token}","x":"\`"}`)).toEqual([token]);
   });
 
   it('read a quoted value of more than 256 characters, escapes included, as an unquoted one', () => {

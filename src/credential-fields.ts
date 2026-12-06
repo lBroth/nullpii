@@ -60,6 +60,7 @@ const UNQUOTED_VALUE_CHARS = '[^\\s"\'`,;&#)}\\]<>]';
 const ESCAPED_CHAR = '\\\\\\S';
 /** The quotes a value is written between, each with the name of the
  * pattern's group that holds a value between two of them. */
+const DOUBLE_QUOTE = '"';
 const QUOTED_VALUES = [
   { quote: '"', group: 'dq' },
   { quote: "'", group: 'sq' },
@@ -72,7 +73,10 @@ const QUOTED_VALUES = [
  * pattern counts an escape pair as one step; `fieldSpan` caps the value
  * at {@link MAX_VALUE_CHARS} characters. */
 function quotedValueSource(quote: string, group: string): string {
-  return `${quote}(?<${group}>(?:[^${quote}\\\\\\s]|${ESCAPED_CHAR}){1,${MAX_VALUE_CHARS}})${quote}`;
+  // A value between ' or ` ends at a raw ", which closes the JSON string
+  // around it (`{"cmd":"--password='x","note":"it's"}`).
+  const stop = quote === DOUBLE_QUOTE ? quote : `${quote}${DOUBLE_QUOTE}`;
+  return `${quote}(?<${group}>(?:[^${stop}\\\\\\s]|${ESCAPED_CHAR}){1,${MAX_VALUE_CHARS}})${quote}`;
 }
 
 /**
@@ -99,6 +103,10 @@ function fieldPattern(value: CredentialValue): RegExp {
 export const PASSWORD_FIELD_PATTERN = fieldPattern('password');
 /** Pattern of `core:token-field`: a value after a token-named key. */
 export const TOKEN_FIELD_PATTERN = fieldPattern('token');
+/** The field patterns, to test a quoted value for a pair inside it. */
+const FIELD_PAIR_PATTERNS = [PASSWORD_FIELD_PATTERN, TOKEN_FIELD_PATTERN].map(
+  (pattern) => new RegExp(pattern.source, 'i'),
+);
 
 /** Starts of a value that is not a literal: references and templates
  * (`$`, `%`, `{`, the `⟦` of a template slot), calls and groupings, tags
@@ -232,9 +240,12 @@ function fieldSpan(kind: CredentialValue, m: RegExpExecArray, text: string): Rec
   const field = { kind, key, rawKey, sep };
   const quoted = quotedValueAt(m);
   // An escaped character takes two characters: a quoted value longer than
-  // MAX_VALUE_CHARS is read as an unquoted one.
-  if (quoted !== undefined && quoted[1] - quoted[0] <= MAX_VALUE_CHARS) {
-    const span = valueSpan(field, text, quoted[0], text.slice(quoted[0], quoted[1]));
+  // MAX_VALUE_CHARS is read as an unquoted one, and so is one holding a
+  // credential pair (`"Hunter22x&password=…"`), so that pair is masked
+  // on its own, as before 0.6.0.
+  const whole = quoted === undefined ? '' : text.slice(quoted[0], quoted[1]);
+  if (quoted !== undefined && whole.length <= MAX_VALUE_CHARS && !holdsFieldPair(whole)) {
+    const span = valueSpan(field, text, quoted[0], whole);
     if (span !== null) return span;
   }
   // Unquoted, or the whole quoted value is no credential
@@ -243,6 +254,11 @@ function fieldSpan(kind: CredentialValue, m: RegExpExecArray, text: string): Rec
   const run = m.indices?.groups?.prefix ?? m.indices?.groups?.value;
   if (run === undefined || run[1] === run[0]) return null;
   return valueSpan(field, text, run[0], text.slice(run[0], run[1]));
+}
+
+/** True when a field pattern matches inside `value`. */
+function holdsFieldPair(value: string): boolean {
+  return FIELD_PAIR_PATTERNS.some((pattern) => pattern.test(value));
 }
 
 /** Offsets of the value between quotes that a match of

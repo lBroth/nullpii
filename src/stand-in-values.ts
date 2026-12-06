@@ -14,6 +14,11 @@
 const MASK = /^[xX*.#_-]+$/;
 /** The word that opens a placeholder: `your_password`, `my-token`. */
 const PLACEHOLDER_OPENER = /^(?:your|my|the|some)/i;
+/** The shape of a placeholder: the opener, at most one `_` or `-`, then
+ * word characters only (`my_db_password`, `yourApiKey`, `my-token`).
+ * A `-` further on (`my-super-secret`) makes a passphrase, not a
+ * placeholder. */
+const PLACEHOLDER_SHAPE = /^(?:your|my|the|some)[_-]?\w*$/i;
 /** Anything ending in `_here`: `api_key_here`, `insert_token_here`. */
 const HERE_SUFFIX = /_here$/i;
 /** Separators and camelCase humps between a placeholder's words. */
@@ -91,7 +96,7 @@ const PLACEHOLDER_ENDINGS: ReadonlySet<string> = new Set(['here', 'goes', 'value
 function isPlaceholder(value: string): boolean {
   if (HERE_SUFFIX.test(value)) return true;
   const opener = PLACEHOLDER_OPENER.exec(value)?.[0];
-  if (opener === undefined) return false;
+  if (opener === undefined || !PLACEHOLDER_SHAPE.test(value)) return false;
   const rest = value.slice(opener.length);
   const joined = LOWER_START.test(rest) || (UPPER_END.test(opener) && !SEPARATOR_START.test(rest));
   const words = rest

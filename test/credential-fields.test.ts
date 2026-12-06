@@ -241,6 +241,10 @@ describe('core:password-field and core:token-field', () => {
     for (const value of ['your_password', 'my-token', 'yourApiKey', 'your_db_password']) {
       expect(masked(`password: ${value}`), value).toEqual([]);
     }
+    // A - after the first word makes a passphrase, not a placeholder.
+    for (const value of ['my-super-secret', 'your-db-password', 'my-own-secret', 'your-api-key']) {
+      expect(masked(`password=${value}`), value).toEqual([value]);
+    }
   });
 
   it('mask a password that only ends in a credential word, or holds other words', () => {
@@ -258,7 +262,7 @@ describe('core:password-field and core:token-field', () => {
       'mypassword',
       'YOUR_PASSWORD',
       'the_secret_here',
-      'your-own-secret',
+      'your_own_secret',
       'your_token_goes_here',
     ]) {
       expect(masked(`password: ${value}`), value).toEqual([]);

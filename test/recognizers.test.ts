@@ -539,6 +539,27 @@ describe('runRecognizers', () => {
       const other = Buffer.from(JSON.stringify({ name: 'x' })).toString('base64');
       expect(run(`config: ${other}`)).toEqual([]);
     });
+
+    it('masks a base64 Docker registry config wrapped at 76 or 64 characters, every line', async () => {
+      const run = await only('core:docker-config-auth');
+      const auth = Buffer.from(`ci:${password}`).toString('base64');
+      const auths = { auths: { 'registry.example': { auth }, 'mirror.example': { auth } } };
+      const blob = Buffer.from(JSON.stringify(auths, null, 2)).toString('base64');
+      const wrap = (width: number, eol: string): string =>
+        (blob.match(new RegExp(`.{1,${width}}`, 'g')) ?? []).join(eol);
+      for (const width of [76, 64]) {
+        for (const eol of ['\n', '\r\n']) {
+          const wrapped = wrap(width, eol);
+          expect(wrapped.split(eol).length).toBeGreaterThan(2);
+          expect(run(`$ base64 config.json${eol}${wrapped}${eol}$ next`), `${width}`).toEqual([
+            wrapped,
+          ]);
+        }
+      }
+      // A first line of another width is a whole config: the next line is not taken.
+      const oneLine = Buffer.from(JSON.stringify(auths)).toString('base64');
+      expect(run(`${oneLine}\nQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=`)).toEqual([oneLine]);
+    });
   });
 
   describe('passport recognizers (context-anchored, v0.3)', () => {

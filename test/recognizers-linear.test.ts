@@ -24,6 +24,10 @@ const ADVERSARIAL_UNITS = [
   'Basic ',
   'Bearer a1',
   'eyJ',
+  // Base64 Docker configs wrapped at 76 and 64 characters.
+  `eyJhdXRocyI6${'Q'.repeat(64)}\n`,
+  `eyJhdXRocyI6${'Q'.repeat(52)}\n`,
+  `${'Q'.repeat(76)}\n`,
   // The key words and separators of the field recognizers.
   'password',
   'password=',

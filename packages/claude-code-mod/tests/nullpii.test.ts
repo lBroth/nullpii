@@ -118,6 +118,13 @@ function fakeSidecar(
      * every new session with 503 `sidecar_closing`, as the gateway does
      * until its process ends. */
     stayUp?: boolean;
+    /** What answers at the address once a shutdown was answered: a process
+     * that cannot prove it holds the token, or one that refuses it (401). */
+    takenOver?: 'impostor' | 'unauthorized';
+    /** Answer the challenge as a process without the token would. */
+    impostor?: boolean;
+    /** Refuse the token (401) on every request past the challenge. */
+    unauthorized?: boolean;
     /** Refuse a `PUT` sessions with this answer: `CLOSING` as a sidecar that
      * accepted a shutdown does while the process is on its way out, `FULL`
      * as one with every session in use. */
@@ -180,13 +187,31 @@ function fakeSidecar(
     }
     return out;
   };
+  /** As the gateway's sanitize walk: a masked key that would take a name
+   * one of the object's keys has as written, or one given already, gets the
+   * first free ` (n)` after it, so no entry is lost. */
+  const distinctKeys = (entries: [string, string, unknown][]): [string, unknown][] => {
+    const taken = new Set(entries.map(([key]) => key));
+    return entries.map(([key, masked, value]) => {
+      if (masked === key) return [key, value];
+      let free = masked;
+      for (let n = 2; taken.has(free); n += 1) free = `${masked} (${n})`;
+      taken.add(free);
+      return [free, value];
+    });
+  };
   const walk = (v: unknown, f: (s: string) => string, fKey: (s: string) => string = f): unknown => {
     if (typeof v === 'string') return f(v);
     if (Array.isArray(v)) return v.map((x) => walk(x, f, fKey));
     if (v !== null && typeof v === 'object') {
       // As the real sidecar: a key that holds personal data is masked in
       // place, and the object's entries keep their order.
-      return Object.fromEntries(Object.entries(v).map(([k, x]) => [fKey(k), walk(x, f, fKey)]));
+      const entries = Object.entries(v).map(([k, x]): [string, string, unknown] => [
+        k,
+        fKey(k),
+        walk(x, f, fKey),
+      ]);
+      return Object.fromEntries(distinctKeys(entries));
     }
     return v;
   };
@@ -214,7 +239,10 @@ function fakeSidecar(
     if (path === '/v1/sidecar/challenge') {
       const { nonce } = JSON.parse(e.init?.body ?? '{}') as { nonce: string };
       challenges.push(nonce);
-      const proof = await expectedProof(opts.impostor ? 'f'.repeat(64) : TOKEN, nonce);
+      const proof = await expectedProof(
+        opts.impostor || state.impostor ? 'f'.repeat(64) : TOKEN,
+        nonce,
+      );
       return answer(200, { proof });
     }
     calls.push(`${method} ${path}`);
@@ -222,7 +250,7 @@ function fakeSidecar(
     if (state.garbage !== undefined && /\/(sanitize|restore)$/.test(path)) {
       return { value: { status: 200, ok: true, headers: {}, text: state.garbage } };
     }
-    if (e.init?.headers?.authorization !== `Bearer ${TOKEN}`)
+    if (e.init?.headers?.authorization !== `Bearer ${TOKEN}` || state.unauthorized)
       return respond(401, { error: 'unauthorized' });
     // Fastify refuses a JSON content type with an empty body.
     if (e.init?.headers?.['content-type'] === 'application/json' && !e.init.body)
@@ -270,6 +298,8 @@ function fakeSidecar(
       // One that stays up a while refuses sessions until it goes, as the
       // gateway does once it has said 202.
       if (state.stayUp) state.refuseSession = { status: 503, error: 'sidecar_closing' };
+      else if (state.takenOver === 'impostor') state.impostor = true;
+      else if (state.takenOver === 'unauthorized') state.unauthorized = true;
       else state.down = true;
       return respond(202, { status: 'closing' });
     }
@@ -525,7 +555,11 @@ function startAgainst(
   $,
   on,
   status: Record<string, unknown>,
-  state: { refuseShutdown?: boolean; stayUp?: boolean } = {},
+  state: {
+    refuseShutdown?: boolean;
+    stayUp?: boolean;
+    takenOver?: 'impostor' | 'unauthorized';
+  } = {},
 ) {
   const { sidecar, clock } = beforeStart($, on, { down: false });
   sidecar.state.status = status;
@@ -662,6 +696,61 @@ test('an older sidecar that says it is closing but stays up gets no session: the
   expect(sidecar.statuses).toContain(201);
   const on_ = await $.command.run({ command: 'pii', args: '' });
   expect(on_.text).toContain('Status: on');
+});
+
+for (const [takenOver, said] of [
+  ['impostor', 'did not prove it holds the sidecar token'],
+  ['unauthorized', 'nullpii sidecar answered 401'],
+] as const) {
+  test(`a stopped older sidecar whose address then answers as ${takenOver} ends the wait early, and the start says why`, async ($, on) => {
+    const { sidecar, spawned, clock } = startAgainst(
+      $,
+      on,
+      { ...IDLE_OLDER, features: CAN_SHUTDOWN },
+      { takenOver },
+    );
+    const started = start($);
+    for (let i = 0; i < 70; i += 1) await clock.advance(250);
+    await started;
+    // Waiting does not change that answer: the wait ends after a few looks
+    // (one challenge each), not after 15 s of them, and says why in the
+    // debug log, in the mod's own words.
+    const looks = sidecar.challenges.length;
+    expect(looks).toBeLessThan(15);
+    expect(sidecar.logs).not.toContain('nullpii: the older sidecar did not stop in time');
+    expect(
+      sidecar.logs.some((line) => line.includes('stopped waiting for the older sidecar')),
+    ).toBe(true);
+    expect(sidecar.logs.some((line) => line.includes(said))).toBe(true);
+    expect(sidecar.logs.join('\n')).not.toContain(TOKEN);
+    // The session start meets the same answer and tells the user why.
+    expect(spawned.length).toBe(0);
+    expect(sidecar.toasts.some((toast) => toast.includes(said))).toBe(true);
+  });
+}
+
+test('a closing sidecar that fails the challenge for a moment is still waited for, then replaced', async ($, on) => {
+  const { sidecar, spawned, clock } = startAgainst(
+    $,
+    on,
+    { ...IDLE_OLDER, features: CAN_SHUTDOWN },
+    { takenOver: 'impostor' },
+  );
+  const started = start($);
+  for (let i = 0; i < 70; i += 1) {
+    await clock.advance(250);
+    // As a server that answers 503 while it closes, for a few looks only:
+    // then nothing answers.
+    if (sidecar.state.impostor && sidecar.challenges.length >= 5) {
+      sidecar.state.impostor = false;
+      sidecar.state.down = true;
+    }
+  }
+  await started;
+  expect(sidecar.logs.some((line) => line.includes('stopped waiting for the older sidecar'))).toBe(
+    false,
+  );
+  expect(spawned.length).toBe(1);
 });
 
 test('while the old sidecar still refuses sessions as it closes, a ready status keeps the start waiting', async ($, on) => {
@@ -942,6 +1031,27 @@ test('releases compare by number, and anything else is not older', () => {
   expect(olderRelease('0.5.3-rc.1', '0.5.4')).toBe(true);
   expect(olderRelease(undefined, '0.5.4')).toBe(false);
   expect(olderRelease('latest', '0.5.4')).toBe(false);
+});
+
+test('releases order by SemVer precedence: a pre-release is older than its release', () => {
+  expect(olderRelease('0.6.0-rc.1', '0.6.0')).toBe(true);
+  expect(olderRelease('0.6.0', '0.6.0-rc.1')).toBe(false);
+  expect(olderRelease('0.6.0-rc.1', '0.6.0-rc.2')).toBe(true);
+  expect(olderRelease('0.6.0-rc.2', '0.6.0-rc.1')).toBe(false);
+  expect(olderRelease('0.6.0-rc.1', '0.6.0-rc.1')).toBe(false);
+  // Numbers by value, not as text; a number below a word; a shorter list
+  // that agrees so far below a longer one.
+  expect(olderRelease('0.6.0-rc.2', '0.6.0-rc.10')).toBe(true);
+  expect(olderRelease('0.6.0-1', '0.6.0-rc')).toBe(true);
+  expect(olderRelease('0.6.0-alpha', '0.6.0-beta')).toBe(true);
+  expect(olderRelease('0.6.0-rc', '0.6.0-rc.1')).toBe(true);
+  expect(olderRelease('0.5.10', '0.6.0')).toBe(true);
+  expect(olderRelease('0.6.1-rc.1', '0.6.0')).toBe(false);
+  // Build metadata orders nothing.
+  expect(olderRelease('0.6.0+abc', '0.6.0')).toBe(false);
+  expect(olderRelease('0.6.0-rc.1+abc', '0.6.0')).toBe(true);
+  expect(olderRelease('latest', '0.6.0')).toBe(false);
+  expect(olderRelease(undefined, '0.6.0-rc.1')).toBe(false);
 });
 
 test('a status that reports no features is an older sidecar', () => {
@@ -2525,6 +2635,28 @@ test('a tool result with personal data in an object key is put to the user: sent
   expect(report.text).not.toContain('joh…e.io');
 });
 
+test('a tool result whose masked key would take the name of another key is still put to the user, every entry kept', async ($, on) => {
+  const sidecar = fakeSidecar();
+  stubSession(on, sidecar);
+  const asked: Asked[] = [];
+  answerMenu(on, ['Send once', 'Block'], asked);
+  // An MCP-like map keyed by emails: one key is a placeholder text the tool
+  // echoed, the very one the email key is masked into (the walk masks the
+  // first key first: EMAIL_0).
+  const echoed = ph('EMAIL', 0);
+  const result = { 'john@acme.io': 'owner', [echoed]: 'echoed', 'ada@x.io': 'reader' };
+  on('tool.call', { tool: 'mcp__crm__owners' }, () => ({ result }));
+  await start($);
+  const sent = await $.tool.call({ tool: 'mcp__crm__owners' });
+  expect(asked).toHaveLength(1);
+  expect(sent.deny).toBeUndefined();
+  expect(sent.result).toEqual(result);
+  // Blocked, the result is withheld whole, and no real key reaches Claude.
+  const blocked = await $.tool.call({ tool: 'mcp__crm__owners' });
+  expect(blocked.deny).toContain("nullpii withheld this tool's result");
+  expect(JSON.stringify(blocked)).not.toContain('john@acme.io');
+});
+
 test('a tool result with personal data only in its values is masked with no dialog', async ($, on) => {
   const sidecar = fakeSidecar();
   stubSession(on, sidecar);
@@ -2949,6 +3081,13 @@ test('maskedKeys and unmaskKeys pair keys by name, not by position: integer-like
     { key: '2125551234', masked: ph('PHONE', 0) },
     { key: '4155550123', masked: ph('PHONE', 1) },
   ]);
+  // A masked key the sidecar told apart from a key the tool wrote as it is
+  // (` (2)` after it) pairs with its own key, and each value stays with it.
+  const echoed = ph('EMAIL', 0);
+  const told = { 'john@acme.io': 'owner', [echoed]: 'echoed' };
+  const toldMasked = { [`${echoed} (2)`]: 'owner', [echoed]: 'echoed' };
+  expect(maskedKeys(told, toldMasked)).toEqual([{ key: 'john@acme.io', masked: `${echoed} (2)` }]);
+  expect(unmaskKeys(told, toldMasked)).toEqual(told);
   // A changed key that holds no placeholder pairs with nothing: a fault.
   expect(() => maskedKeys({ a: 1, b: 2 }, { a: 1, c: 2 })).toThrow(ResultShapeError);
   expect(() => unmaskKeys({ a: 1, b: 2 }, { a: 1, c: 2 })).toThrow(ResultShapeError);

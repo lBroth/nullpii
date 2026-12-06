@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { onlyBlanksAfter } from './text-edges.js';
 import type { RecognizerSpan } from './types/index.js';
 
 /**
@@ -14,13 +15,23 @@ import type { RecognizerSpan } from './types/index.js';
  * wrap width: lines of that width, then a last line of at most the
  * width. {@link dockerConfigSpan} keeps that last line only when it
  * reads as the end of the base64: it is padded, of the full width, or
- * the whole decodes to JSON that closes. A word on the next line
+ * the whole decodes to JSON that closes, or it ends the text (blanks
+ * aside), where a cut can leave any piece. A word on the next line
  * (`done`) is not taken.
  */
 
 /** A base64 character, and the edges of a base64 run. */
 const BASE64_CHAR = '[A-Za-z0-9+/]';
 const NOT_BASE64_BEFORE = '(?<![A-Za-z0-9+/=])';
+/** Longest env variable name before a config's `=`. */
+const MAX_ENV_NAME_CHARS = 128;
+/** An env variable's name and its `=` (`DOCKER_AUTH_CONFIG=`): base64
+ * padding comes after base64, never after such a name, so the config
+ * starts there. */
+const AFTER_ENV_NAME = `(?<=(?:^|[^A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]{0,${MAX_ENV_NAME_CHARS - 1}}=)`;
+/** Where a config's base64 starts: not inside a base64 run, or right
+ * after an env variable's `=`. */
+const CONFIG_START = `(?:${NOT_BASE64_BEFORE}|${AFTER_ENV_NAME})`;
 const NOT_BASE64_AFTER = '(?![A-Za-z0-9+/=])';
 /** Line widths base64 encoders wrap at: 76 (GNU `base64`, Python's
  * `base64.encodebytes`, MIME) and 64 (`openssl base64`, PEM). */
@@ -47,13 +58,13 @@ const DOCKER_CONFIG_OPENINGS = [
 function wrappedLinesSource(width: number): string {
   const full = `${LINE_BREAK_SOURCE}${BASE64_CHAR}{${width}}${NOT_BASE64_AFTER}`;
   const last = `${LINE_BREAK_SOURCE}${BASE64_CHAR}{1,${width}}={0,2}${NOT_BASE64_AFTER}`;
-  return `(?<=${NOT_BASE64_BEFORE}${BASE64_CHAR}{${width}})(?:${full})*(?:${last})?`;
+  return `(?<=${CONFIG_START}${BASE64_CHAR}{${width}})(?:${full})*(?:${last})?`;
 }
 
 /** Pattern of `core:docker-config-auth`. Each line is read once and the
  * wrapped lines backtrack by one line at most, so the scan is linear. */
 export const DOCKER_CONFIG_AUTH_PATTERN = new RegExp(
-  `${NOT_BASE64_BEFORE}(?:${DOCKER_CONFIG_OPENINGS.join('|')})${BASE64_CHAR}*(?:${BASE64_WRAP_WIDTHS.map(wrappedLinesSource).join('|')}|={0,2})`,
+  `${CONFIG_START}(?:${DOCKER_CONFIG_OPENINGS.join('|')})${BASE64_CHAR}*(?:${BASE64_WRAP_WIDTHS.map(wrappedLinesSource).join('|')}|={0,2})`,
   'g',
 );
 
@@ -71,12 +82,14 @@ const CLOSING_JSON = /\}\s*$/;
 /**
  * `Recognizer.span` hook of `core:docker-config-auth`: the whole match,
  * or the match without its last line when that line does not read as
- * the end of the base64 (not padded, shorter than the first line, and
- * the whole does not decode to JSON that closes).
+ * the end of the base64 (not padded, shorter than the first line, the
+ * whole does not decode to JSON that closes, and it does not end the
+ * text).
  *
  * @param m - a match of {@link DOCKER_CONFIG_AUTH_PATTERN}
+ * @param text - the text `m` was found in
  */
-export function dockerConfigSpan(m: RegExpExecArray): RecognizerSpan {
+export function dockerConfigSpan(m: RegExpExecArray, text: string): RecognizerSpan {
   const match = m[0];
   const start = m.index;
   const whole = { start, end: start + match.length };
@@ -84,7 +97,7 @@ export function dockerConfigSpan(m: RegExpExecArray): RecognizerSpan {
   if (lastStart === 0) return whole;
   const last = match.slice(lastStart);
   if (last.endsWith(PADDING) || last.length >= base64RunEnd(match)) return whole;
-  if (closesJson(match)) return whole;
+  if (closesJson(match) || onlyBlanksAfter(text, whole.end)) return whole;
   return { start, end: start + lineBreakStart(match, lastStart) };
 }
 

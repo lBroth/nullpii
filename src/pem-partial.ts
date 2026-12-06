@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { onlyBlanksAfter, onlyBlanksBefore } from './text-edges.js';
 import type { RecognizerSpan } from './types/index.js';
 
 /**
@@ -50,8 +51,6 @@ const HEADER_NAMES = [
 const HEADER_NAME_END = ': ';
 const PADDING = '=';
 const TRAILING_PADDING = /=+$/;
-/** A blank or a line break. */
-const BLANK = /\s/;
 /** Quotes that close a string holding a key (`"-----BEGIN …\\n…"`). */
 const STRING_QUOTES = '"\'`';
 /** Most `=` a base64 run ends in. */
@@ -256,22 +255,6 @@ function isFirstPiece(
  */
 function isCutOffPiece(run: string): boolean {
   return NON_LETTER_BASE64.test(run);
-}
-
-/** True when only blanks and line breaks follow `i`: the end of the
- * text, a final newline included. Each walk scans a stretch of blanks of
- * its own, so the scan stays linear. */
-function onlyBlanksAfter(text: string, i: number): boolean {
-  let j = i;
-  while (j < text.length && BLANK.test(text.charAt(j))) j++;
-  return j === text.length;
-}
-
-/** True when only blanks and line breaks come before `i`. */
-function onlyBlanksBefore(text: string, i: number): boolean {
-  let j = i;
-  while (j > 0 && BLANK.test(text.charAt(j - 1))) j--;
-  return j === 0;
 }
 
 /** True when the indented block holding a body ends at the line break

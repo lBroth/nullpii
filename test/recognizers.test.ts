@@ -637,6 +637,14 @@ describe('runRecognizers', () => {
         const blob = Buffer.from(json).toString('base64');
         expect(run(`  .dockerconfigjson: ${blob}\n`)).toEqual([blob]);
       }
+      // Right after an env variable's =, on one line or wrapped.
+      const blob = Buffer.from(JSON.stringify(auths)).toString('base64');
+      expect(run(`DOCKER_AUTH_CONFIG=${blob}`)).toEqual([blob]);
+      expect(run(`export DOCKER_AUTH_CONFIG=${blob}\n`)).toEqual([blob]);
+      const wrapped = (blob.match(/.{1,76}/g) ?? []).join('\n');
+      expect(run(`DOCKER_AUTH_CONFIG=${wrapped}\nnext`)).toEqual([wrapped]);
+      // Not right after base64 padding.
+      expect(run(`QUJDRA==${blob}`)).toEqual([]);
       const other = Buffer.from(JSON.stringify({ name: 'x' })).toString('base64');
       expect(run(`config: ${other}`)).toEqual([]);
     });
@@ -684,7 +692,7 @@ describe('runRecognizers', () => {
       const block = (exact?.match(/.{76}/g) ?? []).join('\n');
       expect(run(`cat <<EOF | base64 -d\n${block}\nEOF\necho done`)).toEqual([block]);
       const first = block.slice(0, 76);
-      expect(run(`${first}\ndone`)).toEqual([first]);
+      expect(run(`${first}\ndone\n$ ls`)).toEqual([first]);
       // An unpadded last line that closes the JSON is the config's.
       const unpadded = pads
         .map((pad) => Buffer.from(json(pad)).toString('base64'))
@@ -692,6 +700,12 @@ describe('runRecognizers', () => {
       expect(unpadded).toBeDefined();
       const wrapped = (unpadded?.match(/.{1,76}/g) ?? []).join('\n');
       expect(run(`${wrapped}\nnext`)).toEqual([wrapped]);
+      // At the end of the text, a cut can leave any piece of the last line.
+      const cut = wrapped.slice(0, wrapped.lastIndexOf('\n') + 4);
+      expect(run(`${cut}\nnext`)).toEqual([cut.slice(0, -4)]);
+      for (const end of ['', '\n', '\r\n']) {
+        expect(run(`${cut}${end}`), JSON.stringify(end)).toEqual([cut]);
+      }
     });
   });
 

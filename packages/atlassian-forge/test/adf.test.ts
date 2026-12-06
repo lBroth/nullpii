@@ -174,3 +174,66 @@ describe('redactAdf', () => {
     expect(JSON.stringify(d)).toBe(before);
   });
 });
+
+describe('text in attributes (B4, nit 8)', () => {
+  const expand = (title: string, ...content: AdfNode[]): AdfNode => ({
+    type: 'expand',
+    attrs: { title },
+    content,
+  });
+  const image = (alt: string): AdfNode => ({
+    type: 'mediaSingle',
+    content: [{ type: 'media', attrs: { id: 'm1', type: 'file', collection: 'c', alt } }],
+  });
+
+  it('reads an expand title and an image alt text, each on its own line', () => {
+    const d = doc(
+      expand('Mario Rossi home address', p(t('details'))),
+      image('Anna Bianchi ID card'),
+    );
+    expect(adfToText(d)).toBe('Mario Rossi home address\ndetails\nAnna Bianchi ID card');
+  });
+
+  it('redacts an expand title and an image alt text in place', () => {
+    const d = doc(
+      expand('Mario Rossi home address', p(t('details'))),
+      image('Anna Bianchi ID card'),
+    );
+    const out = redactAdf(d, spansOf(d, 'Mario Rossi', 'Anna Bianchi'));
+    expect(out.doc).toEqual(
+      doc(expand('[PERSON] home address', p(t('details'))), image('[PERSON] ID card')),
+    );
+    expect(out.incomplete).toBe(false);
+  });
+
+  it('reads a date as the day it shows, not epoch milliseconds', () => {
+    const d = doc(p(t('born '), { type: 'date', attrs: { timestamp: '1700000000000' } }));
+    expect(adfToText(d)).toBe('born 2023-11-14');
+  });
+});
+
+describe('links (R1)', () => {
+  it('go from every node with the address of a redacted one', () => {
+    const link = (href: string) => ({ type: 'link', attrs: { href } });
+    const mail = link('mailto:mario@acme.io');
+    const other = link('https://acme.io');
+    const d = doc(
+      p(
+        { type: 'text', text: 'Mario', marks: [mail] },
+        { type: 'text', text: ' Rossi', marks: [mail] },
+      ),
+      p(
+        { type: 'text', text: 'write', marks: [mail] },
+        { type: 'text', text: ' site', marks: [other] },
+      ),
+    );
+    const out = redactAdf(d, spansOf(d, 'Mario'));
+    expect(JSON.stringify(out.doc)).not.toContain('mario@acme.io');
+    expect(out.doc).toEqual(
+      doc(
+        p(t('[PERSON]'), t(' Rossi')),
+        p(t('write'), { type: 'text', text: ' site', marks: [other] }),
+      ),
+    );
+  });
+});

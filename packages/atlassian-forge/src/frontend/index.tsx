@@ -84,8 +84,9 @@ function Originals({ result }: { result: RevealResult }) {
   if (result.records.length === 0) return <Text>No originals are kept for this issue.</Text>;
   return (
     <Stack space="space.200">
-      {result.records.map((record) => (
-        <Stack key={record.at} space="space.100">
+      {result.records.map((record, i) => (
+        // Newest first; two redactions may share a timestamp.
+        <Stack key={`${i}-${record.at}`} space="space.100">
           <Heading size="xsmall">{`Before the redaction of ${record.at}`}</Heading>
           {Object.entries(record.fields).map(([field, text]) => (
             <Stack key={field} space="space.050">
@@ -158,12 +159,14 @@ function App() {
       <Inline space="space.100">
         <Button
           onClick={() => {
-            void invoke('rescan').then(load);
+            invoke('rescan')
+              .then(load)
+              .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
           }}
         >
           Scan again
         </Button>
-        {redacted > 0 &&
+        {state.hasOriginals &&
           (originals === null ? (
             <Button
               onClick={() => {

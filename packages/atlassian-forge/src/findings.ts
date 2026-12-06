@@ -85,6 +85,48 @@ export function replaceSpans(text: string, spans: readonly Replacement[]): strin
   return out + text.slice(at);
 }
 
+/** Whether `code` is the first half of a UTF-16 surrogate pair. */
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+/** The first `max` UTF-16 units of `text`, one less rather than half a
+ * character. */
+function cut(text: string, max: number): string {
+  if (text.length <= max) return text;
+  return text.slice(0, max > 0 && isHighSurrogate(text.charCodeAt(max - 1)) ? max - 1 : max);
+}
+
+/** `text` with the spans replaced, at most `max` UTF-16 units long (Jira
+ * counts a summary's length in them). The cut never falls inside a
+ * placeholder or a character: a placeholder that would not fit goes, with
+ * all that follows it. `applied` lists the spans whose placeholder is in. */
+export function replaceSpansWithin(
+  text: string,
+  spans: readonly Replacement[],
+  max: number,
+): { readonly text: string; readonly applied: readonly Replacement[] } {
+  let out = '';
+  let at = 0;
+  const applied: Replacement[] = [];
+  for (const span of spans) {
+    const before = text.slice(at, span.start);
+    if (out.length + before.length + span.with.length > max) {
+      return { text: out + cut(before, max - out.length), applied };
+    }
+    out += before + span.with;
+    applied.push(span);
+    at = span.end;
+  }
+  return { text: out + cut(text.slice(at), max - out.length), applied };
+}
+
+/** The spans whose placeholder differs from the text it replaces in `text`:
+ * the ones that change something. */
+export function changingSpans(text: string, spans: readonly Replacement[]): Replacement[] {
+  return spans.filter((s) => text.slice(s.start, s.end) !== s.with);
+}
+
 /** `text` with every finding replaced by `[LABEL]`. */
 export function maskText(text: string, findings: readonly Finding[]): string {
   return replaceSpans(text, placeholders(findings));

@@ -9,6 +9,7 @@ import {
   maskWithFindings,
   placeholderCounts,
   placeholders,
+  replaceSpansWithin,
 } from '../src/findings.js';
 
 const TEXT = 'Call Mario Rossi at mario@acme.io';
@@ -89,5 +90,31 @@ describe('placeholders', () => {
     expect(counts).toEqual({ PERSON: 2, SECRET: 1 });
     expect(addCounts({ PERSON: 1, EMAIL: 1 }, counts)).toEqual({ PERSON: 3, EMAIL: 1, SECRET: 1 });
     expect(addCounts(undefined, counts)).toEqual(counts);
+  });
+});
+
+describe('replaceSpansWithin', () => {
+  const span = (start: number, end: number) => ({ start, end, with: '[PERSON]' });
+
+  it('keeps a text that fits as it is, spans replaced', () => {
+    expect(replaceSpansWithin('hi Al!', [span(3, 5)], 255)).toEqual({
+      text: 'hi [PERSON]!',
+      applied: [span(3, 5)],
+    });
+  });
+
+  it('drops a placeholder that would not fit whole, and the rest after it', () => {
+    expect(replaceSpansWithin('abcd Al tail', [span(5, 7)], 10)).toEqual({
+      text: 'abcd ',
+      applied: [],
+    });
+  });
+
+  it('never cuts a character in two', () => {
+    // An emoji is two UTF-16 units; the cut would fall between them.
+    const out = replaceSpansWithin('abc\u{1F600}def', [], 4);
+    expect(out.text).toBe('abc');
+    const after = replaceSpansWithin('Al \u{1F600}x', [span(0, 2)], 10);
+    expect(after.text).toBe('[PERSON] ');
   });
 });

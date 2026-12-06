@@ -10,6 +10,10 @@ modules:
         - avi:jira:updated:issue
       filter:
         ignoreSelf: true
+    - key: issue-deleted
+      function: on-issue-deleted-fn
+      events:
+        - avi:jira:deleted:issue
   consumer:
     - key: scan-consumer
       queue: nullpii-scan
@@ -54,6 +58,8 @@ modules:
   function:
     - key: on-issue-event-fn
       handler: index.onIssueEvent
+    - key: on-issue-deleted-fn
+      handler: index.onIssueDeleted
     - key: scan-issue-fn
       handler: index.scanIssue
       timeoutSeconds: 900

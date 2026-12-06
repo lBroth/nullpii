@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The Jira calls the app makes. As the app: read and rewrite an issue's text
-// fields, read and write the findings property. As the user: check a
-// permission of the user calling the panel.
+// fields, write the findings property (a mirror: the app never reads it back,
+// anyone who can edit the issue can change it). As the user: check a
+// permission of the user calling the panel or the Rovo action.
 
 import { asApp, asUser, route } from '@forge/api';
 import { type AdfNode, adfToText } from './adf.js';
 import { FINDINGS_PROPERTY, type IssueFindings, type ScannedField } from './findings.js';
 
 export type IssueText = Readonly<Record<ScannedField, string>>;
+
+const NOT_FOUND = 404;
 
 /** The text fields of an issue as Jira stores them. */
 export interface Issue {
@@ -36,9 +39,17 @@ export function issueText(issue: Issue): IssueText {
 }
 
 export async function readIssue(issueKey: string): Promise<Issue> {
+  const issue = await readIssueIfAny(issueKey);
+  if (issue === null) throw new Error(`Jira GET issue ${issueKey}: ${NOT_FOUND}`);
+  return issue;
+}
+
+/** The issue, or `null` when Jira has none by that key (it was deleted). */
+export async function readIssueIfAny(issueKey: string): Promise<Issue | null> {
   const res = await asApp().requestJira(
     route`/rest/api/3/issue/${issueKey}?fields=summary,description`,
   );
+  if (res.status === NOT_FOUND) return null;
   if (!res.ok) throw new Error(`Jira GET issue ${issueKey}: ${res.status}`);
   return toIssue((await res.json()) as IssueJson);
 }
@@ -84,30 +95,25 @@ export async function editIssue(
   return { status: res.status, issue: toIssue((await res.json()) as IssueJson) };
 }
 
-/** The project permission that lets a user see the originals. */
-const ADMINISTER_PROJECTS = 'ADMINISTER_PROJECTS';
+/** The project permissions the app checks. */
+export type ProjectPermission = 'ADMINISTER_PROJECTS' | 'BROWSE_PROJECTS';
 
-/** Whether the user calling the function (the one in its context) may
- * administer the project the issue is in. Asked as that user: Jira answers
- * for the caller, who cannot pass someone else's id. */
-export async function userAdministersProject(issueKey: string): Promise<boolean> {
+/** Whether the user calling the function has `permission` on the issue (an
+ * issue they cannot see reads as not found: no). Asked as that user: Jira
+ * answers for the caller, who cannot pass someone else's id. */
+export async function userHasPermission(
+  issueKey: string,
+  permission: ProjectPermission,
+): Promise<boolean> {
   const res = await asUser().requestJira(
-    route`/rest/api/3/mypermissions?issueKey=${issueKey}&permissions=${ADMINISTER_PROJECTS}`,
+    route`/rest/api/3/mypermissions?issueKey=${issueKey}&permissions=${permission}`,
   );
+  if (res.status === NOT_FOUND) return false;
   if (!res.ok) throw new Error(`Jira GET mypermissions for ${issueKey}: ${res.status}`);
   const body = (await res.json()) as {
     permissions?: Record<string, { havePermission?: boolean } | undefined>;
   };
-  return body.permissions?.[ADMINISTER_PROJECTS]?.havePermission === true;
-}
-
-export async function readFindings(issueKey: string): Promise<IssueFindings | null> {
-  const res = await asApp().requestJira(
-    route`/rest/api/3/issue/${issueKey}/properties/${FINDINGS_PROPERTY}`,
-  );
-  if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`Jira GET property of ${issueKey}: ${res.status}`);
-  return ((await res.json()) as { value: IssueFindings }).value;
+  return body.permissions?.[permission]?.havePermission === true;
 }
 
 export async function writeFindings(issueKey: string, value: IssueFindings): Promise<void> {

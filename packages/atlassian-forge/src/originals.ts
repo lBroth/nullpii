@@ -43,9 +43,12 @@ function size(records: readonly OriginalsRecord[]): number {
 /** `records` with `next` added at the end, within {@link MAX_ORIGINALS_BYTES};
  * `null` when `next` alone does not fit, even with its description as plain
  * text. To make room, the OLDEST records are dropped: their originals are then
- * gone for good. A Jira description is at most 32,767 characters, so only a
- * description near that length, in a script of 3 or 4 bytes a character, fails
- * to fit as plain text. */
+ * gone for good.
+ *
+ * As ADF, a description can outgrow the limit (every node and mark is JSON).
+ * As plain text it rarely can: a Jira description holds at most 32,767
+ * characters, about 96 KiB even at 3 bytes a character. It overflows only
+ * when JSON escapes much of it: a control character takes 6 bytes (`\u0001`). */
 export function withRecord(
   records: readonly OriginalsRecord[],
   next: OriginalsRecord,
@@ -69,11 +72,18 @@ export async function readOriginals(issueId: string): Promise<OriginalsRecord[]>
   return stored === undefined ? [] : [...stored.records];
 }
 
+/** Stores `records` as the originals of the issue; an empty list deletes
+ * them. */
 export async function writeOriginals(
   issueId: string,
   records: readonly OriginalsRecord[],
 ): Promise<void> {
-  await kvs.setSecret(originalsKey(issueId), { records } satisfies StoredOriginals);
+  if (records.length === 0) await kvs.deleteSecret(originalsKey(issueId));
+  else await kvs.setSecret(originalsKey(issueId), { records } satisfies StoredOriginals);
+}
+
+export async function deleteOriginals(issueId: string): Promise<void> {
+  await kvs.deleteSecret(originalsKey(issueId));
 }
 
 /** A record as the panel shows it: every field as plain text. */

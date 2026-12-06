@@ -57,6 +57,7 @@ export async function onIssueEvent(event: IssueEvent): Promise<void> {
     return;
   }
   await queue.push({ body: { issueKey } satisfies ScanRequest });
+  console.info(`queued a scan of ${issueKey} (${event.eventType ?? 'event'})`);
 }
 
 async function scanIssueText(text: IssueText): Promise<IssueFindings> {
@@ -71,7 +72,17 @@ async function scanIssueText(text: IssueText): Promise<IssueFindings> {
 /** The queue's consumer. */
 export async function scanIssue(event: { readonly body: ScanRequest }): Promise<void> {
   const { issueKey } = event.body;
-  await writeFindings(issueKey, await scanIssueText(await readIssueText(issueKey)));
+  const started = Date.now();
+  const text = await readIssueText(issueKey);
+  const findings = await scanIssueText(text);
+  await writeFindings(issueKey, findings);
+  // Counts and sizes only: never the text or what was found in it.
+  const chars = SCANNED_FIELDS.reduce((n, f) => n + text[f].length, 0);
+  const found = SCANNED_FIELDS.reduce((n, f) => n + (findings.fields[f]?.findings.length ?? 0), 0);
+  const rssMb = Math.round(process.memoryUsage().rss / 2 ** 20);
+  console.info(
+    `scanned ${issueKey}: ${chars} chars, ${found} findings, ${Date.now() - started} ms, rss ${rssMb} MB`,
+  );
 }
 
 /** One field as the panel shows it. */

@@ -117,9 +117,11 @@ const ISO_TIMESTAMP =
   /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d{1,9})?)?)?(?:Z|[+-]\d{2}:?\d{2})?$/;
 /** The name of a secret in a secret manager, which says where a secret
  * lives, not what it is: Google Secret Manager's
- * `projects/<p>/secrets/<name>[/versions/<v>]` and an AWS ARN. */
+ * `projects/<p>/secrets/<name>[/versions/<v>]` and an AWS ARN, all its
+ * parts there (`arn:<partition>:<service>:<region>:<account>:<resource>`),
+ * so a value that only starts like one is still a secret. */
 const SECRET_RESOURCE_NAME =
-  /^projects\/[\w.-]+\/secrets\/[\w.-]+(?:\/versions\/[\w.-]+)?$|^arn:aws[\w-]*:[\w-]+:/;
+  /^projects\/[\w.-]+\/secrets\/[\w.-]+(?:\/versions\/[\w.-]+)?$|^arn:aws[\w-]*:[a-z0-9-]+:[a-z0-9-]*:(?:\d{12})?:./;
 const LETTER = /[A-Za-z]/;
 const DIGIT = /\d/;
 /** Characters a key is written with. */

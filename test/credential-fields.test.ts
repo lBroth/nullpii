@@ -345,6 +345,9 @@ describe('core:password-field and core:token-field', () => {
     ]) {
       expect(masked(text), text).toEqual([]);
     }
+    expect(masked('secret: arn:aws:s3:::backups-2024/db')).toEqual([]);
+    const fakeArn = ['arn:aws:x:', 'Fake', 'Passw0rd99'].join('');
+    expect(masked(`secret: ${fakeArn}`)).toEqual([fakeArn]);
   });
 
   it('leave keys that are not a credential, and values on the next line, readable', () => {

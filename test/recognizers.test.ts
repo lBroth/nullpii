@@ -384,7 +384,7 @@ describe('runRecognizers', () => {
       const foot = pemMarker('END', 'PRIVATE KEY');
       // Trailer cut off: the last piece ends the text, the string or the
       // indented block holding the key.
-      for (const piece of ['Q1w', 'QQQQQQQQQQQQQQQ', 'a+b/9']) {
+      for (const piece of ['Q1w', 'QQQQQQQQQQQQQQq', 'a+b/9']) {
         const block = [head, pemLine, pemLine, piece].join('\n');
         expect(run(block), piece).toEqual([block]);
       }
@@ -401,7 +401,7 @@ describe('runRecognizers', () => {
       expect(run(`key: |\n${yamlEnd}\nnext: x`)).toEqual([yamlEnd.trimStart()]);
       // Header cut off: the first piece starts the text, the string or the
       // indented block holding the key.
-      for (const piece of ['w9', 'QQQQQQQQQQQQQQQ', '+b/']) {
+      for (const piece of ['w9', 'qQQQQQQQQQQQQQQ', '+b/']) {
         const block = [piece, pemLine, foot].join('\n');
         expect(run(block), piece).toEqual([block]);
       }
@@ -433,6 +433,10 @@ describe('runRecognizers', () => {
       const tail = [pemLine, foot].join('\n');
       expect(run(`Build OK\nDone\n${tail}`)).toEqual([tail]);
       expect(run(`ls -la\nv2\n${tail}`)).toEqual([tail]);
+      // At the edge of the text, a word of one case is text too.
+      expect(run(`done\n${tail}`)).toEqual([tail]);
+      expect(run(`${body}\ndone\n`)).toEqual([body]);
+      expect(run(`${body}\nEOF`)).toEqual([body]);
       expect(run(`at 10:00:01\n${tail}`)).toEqual([tail]);
     });
 
@@ -752,6 +756,9 @@ describe('runRecognizers', () => {
       expect(run(`cat <<EOF | base64 -d\n${block}\nEOF\necho done`)).toEqual([block]);
       const first = block.slice(0, 76);
       expect(run(`${first}\ndone\n$ ls`)).toEqual([first]);
+      // At the end of the text too: a word of one case is not a cut piece.
+      expect(run(`X=${first}\ndone\n`)).toEqual([first]);
+      expect(run(`${first}\nEOF`)).toEqual([first]);
       // An unpadded last line that closes the JSON is the config's.
       const unpadded = pads
         .map((pad) => Buffer.from(json(pad)).toString('base64'))

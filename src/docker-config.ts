@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { onlyBlanksAfter } from './text-edges.js';
+import { mayBeCutPiece, onlyBlanksAfter } from './text-edges.js';
 import type { RecognizerSpan } from './types/index.js';
 
 /**
@@ -69,6 +69,8 @@ export const DOCKER_CONFIG_AUTH_PATTERN = new RegExp(
 );
 
 const PADDING = '=';
+/** A base64 character or its padding. */
+const BASE64_OR_PADDING = /[A-Za-z0-9+/=]/;
 const BACKSLASH = '\\';
 const ESCAPED_LF = '\\n';
 const ESCAPED_CR = '\\r';
@@ -97,14 +99,15 @@ export function dockerConfigSpan(m: RegExpExecArray, text: string): RecognizerSp
   if (lastStart === 0) return whole;
   const last = match.slice(lastStart);
   if (last.endsWith(PADDING) || last.length >= base64RunEnd(match)) return whole;
-  if (closesJson(match) || onlyBlanksAfter(text, whole.end)) return whole;
+  if (closesJson(match)) return whole;
+  if (onlyBlanksAfter(text, whole.end) && mayBeCutPiece(last)) return whole;
   return { start, end: start + lineBreakStart(match, lastStart) };
 }
 
 /** Where the last line of `match` starts, 0 when it has one line. */
 function lastLineStart(match: string): number {
   let i = match.length;
-  while (i > 0 && isBase64OrPadding(match.charCodeAt(i - 1))) i--;
+  while (i > 0 && BASE64_OR_PADDING.test(match.charAt(i - 1))) i--;
   // The `n` of a literal `\n` is a base64 character, not the line's.
   return i > 0 && match.charAt(i - 1) === BACKSLASH ? i + 1 : i;
 }
@@ -124,7 +127,7 @@ function lineBreakStart(match: string, lineStart: number): number {
 /** End of the base64 run, padding included, that starts `s`. */
 function base64RunEnd(s: string): number {
   let i = 0;
-  while (i < s.length && isBase64OrPadding(s.charCodeAt(i))) i++;
+  while (i < s.length && BASE64_OR_PADDING.test(s.charAt(i))) i++;
   return i;
 }
 
@@ -132,16 +135,4 @@ function base64RunEnd(s: string): number {
 function closesJson(match: string): boolean {
   const decoded = Buffer.from(match.replace(LINE_BREAKS, ''), 'base64').toString('utf8');
   return CLOSING_JSON.test(decoded);
-}
-
-/** `[A-Za-z0-9+/=]` */
-function isBase64OrPadding(c: number): boolean {
-  return (
-    (c >= 0x41 && c <= 0x5a) ||
-    (c >= 0x61 && c <= 0x7a) ||
-    (c >= 0x30 && c <= 0x39) ||
-    c === 0x2b ||
-    c === 0x2f ||
-    c === 0x3d
-  );
 }

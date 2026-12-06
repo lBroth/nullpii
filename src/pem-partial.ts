@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { onlyBlanksAfter, onlyBlanksBefore } from './text-edges.js';
+import { mayBeCutPiece, onlyBlanksAfter, onlyBlanksBefore } from './text-edges.js';
 import type { RecognizerSpan } from './types/index.js';
 
 /**
@@ -216,7 +216,7 @@ function isLastPiece(
   if (run.length === 0) return false;
   if (trailerAt(text, end, kind, trailer)) return true;
   if (kind === FLATTENED) return false;
-  if (onlyBlanksAfter(text, end)) return true;
+  if (onlyBlanksAfter(text, end)) return mayBeCutPiece(run);
   const edge =
     STRING_QUOTES.includes(text.charAt(end)) || endsIndentedBlock(text, end, depth, kind);
   return edge && isCutOffPiece(run);
@@ -240,7 +240,7 @@ function isFirstPiece(
   const sep = separatorBefore(text, lineStart, kind);
   if (sep > 0 && text.endsWith(header, lineStart - sep)) return true;
   if (kind === FLATTENED) return false;
-  if (onlyBlanksBefore(text, lineStart)) return true;
+  if (onlyBlanksBefore(text, lineStart)) return mayBeCutPiece(run);
   const edge =
     STRING_QUOTES.includes(text.charAt(start - 1)) ||
     (lineStart < start && startsIndentedBlock(text, lineStart - sep, depth, kind, sep));
@@ -249,16 +249,16 @@ function isFirstPiece(
 
 /**
  * True when a short run next to body lines, away from the text's edge,
- * reads as the piece of a key line that a cut left: it holds a digit,
- * `+` or `/`, and stands where the string or the indented block holding
- * the key ends (`…\\nAb3"`, a YAML block scalar). A short line among
- * other lines of the same indentation (`EOF2` after a heredoc, `v2`
- * before a block) stays readable: nothing tells it from text. At the
- * very start or end of the text, blanks and line breaks aside (a final
- * newline), any piece on a line of its own is taken. A word after a key
- * flattened onto one line is never taken, at the edge of the text too:
- * it shares its line with the key. Without these, up to
- * {@link MIN_LINE_CHARS} − 1 characters of key were left in clear.
+ * may be the piece of a key line that a cut left: it holds a digit, `+`
+ * or `/`. The callers take it only where the string or the indented
+ * block holding the key ends or starts (`…\\nAb3"`, a YAML block
+ * scalar); a short line among other lines of the same indentation
+ * (`EOF2` after a heredoc, `v2` before a block) stays readable, since
+ * nothing tells it from text. At the very start or end of the text
+ * (blanks and a final newline aside) a piece on a line of its own is
+ * taken when {@link mayBeCutPiece} reads it as one, a word of one case
+ * (`done`, `EOF`) never; nor a word on the line of a key flattened onto
+ * one line.
  */
 function isCutOffPiece(run: string): boolean {
   return NON_LETTER_BASE64.test(run);

@@ -50,13 +50,13 @@ const MAX_VALUE_CHARS = 256;
 /** Characters that end an unquoted value: blanks, quotes, and the
  * punctuation that ends a value in code and URLs. */
 const UNQUOTED_VALUE_CHARS = '[^\\s"\'`,;&#)}\\]<>]';
-/** The quotes a value is written between, each with the name of the
- * pattern's group that holds a value between two of them. */
 /** A backslash and the character it escapes, such as `\"` in a JSON
  * string: inside a quoted value, an escaped quote does not close it.
  * A backslash cannot start a plain character, so each step of a value
  * has one reading and the match stays linear. */
 const ESCAPED_CHAR = '\\\\\\S';
+/** The quotes a value is written between, each with the name of the
+ * pattern's group that holds a value between two of them. */
 const QUOTED_VALUES = [
   { quote: '"', group: 'dq' },
   { quote: "'", group: 'sq' },

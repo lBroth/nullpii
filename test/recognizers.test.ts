@@ -499,7 +499,7 @@ describe('runRecognizers', () => {
       }
     });
 
-    it('masks a Bearer token, not a word or a template', async () => {
+    it('masks a Bearer token, not a word, a template or a path', async () => {
       const run = await only('core:bearer-token');
       expect(run(`Authorization: Bearer ${token}`)).toEqual([token]);
       expect(run(`curl -H "authorization: bearer ${token}=" ...`)).toEqual([`${token}=`]);
@@ -509,6 +509,8 @@ describe('runRecognizers', () => {
         'Authorization: Bearer $(gcloud auth print-access-token)',
         'pass it as a Bearer authenticationheader',
         '`Bearer ` + token',
+        'Authorization: Bearer /usr/local/bin/tool2x',
+        'Bearer ./scripts/v2/get-token1.sh',
       ]) {
         expect(run(text), text).toEqual([]);
       }

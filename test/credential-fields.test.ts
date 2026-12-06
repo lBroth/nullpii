@@ -272,6 +272,20 @@ describe('core:password-field and core:token-field', () => {
     }
   });
 
+  it('leave timestamps and secret manager names after a credential key readable', () => {
+    for (const text of [
+      'session: 2024-01-01T10:00:00Z',
+      'session_token: 2024-01-01T10:00:00.123+02:00',
+      '"session": "2024-01-01 10:00:00"',
+      'password: 2024-01-01',
+      '"secret": "projects/123/secrets/db-password/versions/1"',
+      'secret: projects/my-project/secrets/api-token',
+      `token_secret: arn:aws:secretsmanager:eu-west-1:${'123456789012'}:secret:db-AbC123`,
+    ]) {
+      expect(masked(text), text).toEqual([]);
+    }
+  });
+
   it('leave keys that are not a credential, and values on the next line, readable', () => {
     for (const text of [
       `pass: ${password}`,

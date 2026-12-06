@@ -111,17 +111,28 @@ const ABSOLUTE_PATH = /^(?:\/[\w.-]+){2,}\/?$/;
 const PATH_SEGMENT = /^(?:[a-z0-9_.-]+|[A-Z][a-z0-9_.-]*|[A-Z0-9_.-]+)$/;
 /** A UUID, any version. */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** An ISO 8601 date or timestamp (`2024-01-01`, `2024-01-01T10:00:00Z`):
+ * when a session started or a token expires, not the credential. */
+const ISO_TIMESTAMP =
+  /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d{1,9})?)?)?(?:Z|[+-]\d{2}:?\d{2})?$/;
+/** The name of a secret in a secret manager, which says where a secret
+ * lives, not what it is: Google Secret Manager's
+ * `projects/<p>/secrets/<name>[/versions/<v>]` and an AWS ARN. */
+const SECRET_RESOURCE_NAME =
+  /^projects\/[\w.-]+\/secrets\/[\w.-]+(?:\/versions\/[\w.-]+)?$|^arn:aws[\w-]*:[\w-]+:/;
 const LETTER = /[A-Za-z]/;
 const DIGIT = /\d/;
 /** Characters a key is written with. */
 const KEY_CHAR = /[A-Za-z0-9_.-]/;
 
-/** True when `value` is a literal, not a reference, call, placeholder, type, path, URL or UUID. */
+/** True when `value` is a literal, not a reference, call, placeholder,
+ * type, path, URL, UUID, timestamp or secret manager name. */
 export function isCredentialLiteral(value: string): boolean {
   if (NOT_LITERAL_START.test(value) || value.includes('(')) return false;
   if (DOTTED_REFERENCE.test(value) || SUBSCRIPT.test(value) || URL_SCHEME.test(value)) return false;
   if (ENV_LOOKUP.test(value) || ENV_NAME.test(value) || isCredentialVariable(value)) return false;
   if (isStandInValue(value) || UUID.test(value)) return false;
+  if (ISO_TIMESTAMP.test(value) || SECRET_RESOURCE_NAME.test(value)) return false;
   return !isPathShaped(value);
 }
 
@@ -131,8 +142,11 @@ function isCredentialVariable(value: string): boolean {
   return WORD_IDENTIFIER.test(value) && credentialNameValue(value) !== null;
 }
 
-/** True when `value` reads as a file path. */
-function isPathShaped(value: string): boolean {
+/** True when `value` reads as a file path: relative (`./`, `../`, `~/`),
+ * on a drive (`C:\\`), or absolute with two or more named segments
+ * (`/usr/local/bin/tool`; base64 can start with a `/`, but its segments
+ * mix cases at random). */
+export function isPathShaped(value: string): boolean {
   if (RELATIVE_PATH.test(value)) return true;
   if (!ABSOLUTE_PATH.test(value)) return false;
   return value

@@ -22,9 +22,9 @@ import type { Recognizer } from './types/recognizer.js';
 import {
   base58CheckValid,
   basicCredentialsValid,
+  bearerTokenValid,
   codiceFiscaleValid,
   cpfValid,
-  hasLetterAndDigit,
   iban97Valid,
   latLonPairInRange,
   luhnValid,
@@ -439,13 +439,14 @@ export const DEFAULT_RECOGNIZERS: readonly Recognizer[] = [
   },
   // The token after `Bearer` (RFC 6750 §2.1, b64token): at least 16
   // characters with a letter and a digit, so a word stays readable; a
-  // template (`Bearer ${token}`, `Bearer <token>`) never matches.
+  // template (`Bearer ${token}`, `Bearer <token>`) never matches, and a
+  // file path (`Bearer /usr/local/bin/tool2`) is not taken.
   {
     id: 'core:bearer-token',
     pattern: /(?<=\bBearer[ \t]{1,4})[A-Za-z0-9._~+/\-]{16,4096}={0,2}(?![A-Za-z0-9._~+/=\-])/gi,
     label: 'secret',
     confidence: 0.95,
-    validate: hasLetterAndDigit,
+    validate: bearerTokenValid,
   },
   // The password in a URL's userinfo, any scheme (RFC 3986 §3.2.1:
   // `postgres://user:PASS@host`, `amqp://`, `nats://`, `redis://:PASS@`):

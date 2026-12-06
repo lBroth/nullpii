@@ -8,6 +8,7 @@
 // Strict TS index-access fallbacks (e.g. `arr[i] ?? 0` under
 // `noUncheckedIndexedAccess`) are NOT user-facing defaults and stay inline.
 
+import { notInArnSpan } from './arn-context.js';
 import {
   PASSWORD_FIELD_PATTERN,
   SYMMETRIC_KEY_FIELD_PATTERN,
@@ -639,6 +640,7 @@ export const DEFAULT_RECOGNIZERS: readonly Recognizer[] = [
     pattern: /\b(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}\b/g,
     label: 'private_ip',
     confidence: 0.85,
+    span: notInArnSpan,
   },
   {
     id: 'core:ipv6-compressed',
@@ -646,6 +648,7 @@ export const DEFAULT_RECOGNIZERS: readonly Recognizer[] = [
       /\b(?:[0-9a-fA-F]{1,4}:){1,7}:|:(?::[0-9a-fA-F]{1,4}){1,7}|(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}\b/g,
     label: 'private_ip',
     confidence: 0.85,
+    span: notInArnSpan,
   },
 
   // ─── National IDs ─────────────────────────────────────────────

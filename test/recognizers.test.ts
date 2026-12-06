@@ -684,6 +684,34 @@ describe('runRecognizers', () => {
       expect(run(`${oneLine}\nQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=`)).toEqual([oneLine]);
     });
 
+    it('finds no IPv6 address inside an AWS ARN, and still finds one elsewhere', async () => {
+      const compressed = await only('core:ipv6-compressed');
+      const full = await only('core:ipv6-full');
+      for (const arn of [
+        'arn:aws:iam::123456789012:role/x',
+        'arn:aws:s3:::bucket',
+        'arn:aws:ec2::123456789012:x',
+        'secret: arn:aws:x::123456789012:Zq8Xk2',
+        'arn:aws-cn:ec2:cn-north-1:123456789012:instance/i-1',
+      ]) {
+        expect(compressed(arn), arn).toEqual([]);
+      }
+      expect(full('arn:aws:svc:region:1:2:3:4:5:6:7:8')).toEqual([]);
+      // Loopback, link-local and documentation addresses still match the
+      // pattern (a later filter leaves them readable, as before).
+      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
+      const pattern = DEFAULT_RECOGNIZERS.find((x) => x.id === 'core:ipv6-compressed')?.pattern;
+      expect(pattern).toBeDefined();
+      const raw = (text: string) => (pattern ? text.match(pattern) : null);
+      expect(raw('host ::1 up')).toEqual(['::1']);
+      expect(raw('addr fe80::1 up')).toEqual(['fe80::']);
+      expect(raw('addr 2001:db8::1 up')).toEqual(['2001:db8::']);
+      expect(compressed('see arn:aws:iam::123456789012:role/x from 2a00:1450::1')).toEqual([
+        '2a00:1450::',
+      ]);
+      expect(full('x 2a00:1450:0:0:0:0:0:1 y')).toEqual(['2a00:1450:0:0:0:0:0:1']);
+    });
+
     it('takes a short last line of a wrapped Docker config only when it ends the base64', async () => {
       const run = await only('core:docker-config-auth');
       const auth = Buffer.from(`ci:${password}`).toString('base64');

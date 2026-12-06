@@ -219,6 +219,18 @@ describe('core:password-field and core:token-field', () => {
     }
   });
 
+  it('leave the next flag after a bare --password flag readable', () => {
+    for (const text of [
+      'psql --password --username admin',
+      'pg_dump --password --dbname=mydb',
+      `mysql --password --user=root --host=db-${'primary01'}`,
+      `cli --api-key --token-file ${'/run/secrets/token'}`,
+    ]) {
+      expect(masked(text), text).toEqual([]);
+    }
+    expect(masked(`mysql --password ${password} -u root`)).toEqual([password]);
+  });
+
   it('mask a token after a token-named key', () => {
     for (const text of [
       `apikey: ${token}`,

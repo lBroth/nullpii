@@ -38,6 +38,9 @@ const MAX_KEY_CHARS = 64;
 /** A command-line flag's dashes. */
 const FLAG_PREFIX = /^-{1,2}/;
 const LONG_FLAG = '--';
+/** What a command-line flag starts with: after a bare flag
+ * (`psql --password --username admin`), the next flag, not a value. */
+const FLAG_START = '-';
 
 /** Longest value taken. */
 const MAX_VALUE_CHARS = 256;
@@ -138,6 +141,15 @@ function isPathShaped(value: string): boolean {
     .every((s) => PATH_SEGMENT.test(s));
 }
 
+/** True when `sep` separates the key `rawKey` from `value`: a separator
+ * such as `=` or `:`, or blanks between a `--flag` and an argument that
+ * is not the next flag (`psql --password --username admin`: `--password`
+ * takes no value there). */
+function separatesKeyAndValue(sep: string, rawKey: string, value: string): boolean {
+  if (sep.trim() !== '') return true;
+  return rawKey.startsWith(LONG_FLAG) && !value.startsWith(FLAG_START);
+}
+
 /** True when `value` is long enough, and varied enough, for a `kind` value. */
 function fitsValue(kind: CredentialValue, value: string): boolean {
   if (kind === 'password') return value.length >= MIN_PASSWORD_CHARS;
@@ -154,8 +166,8 @@ function keyBefore(text: string, start: number, end: number): string {
 /**
  * `Recognizer.span` hook of the field recognizers: the value of a match
  * of {@link fieldPattern}, or `null` when its key does not name a `kind`
- * credential, a blank separator follows anything but a `--flag`, or the
- * value is not a literal of that kind.
+ * credential, a blank separator follows anything but a `--flag` or
+ * comes before the next flag, or the value is not a literal of that kind.
  */
 function fieldSpan(kind: CredentialValue, m: RegExpExecArray, text: string): RecognizerSpan | null {
   const words = m.groups?.key;
@@ -165,7 +177,7 @@ function fieldSpan(kind: CredentialValue, m: RegExpExecArray, text: string): Rec
   const { value, closingQuote } = found;
   const rawKey = keyBefore(text, m.index, m.index + words.length);
   const key = rawKey.replace(FLAG_PREFIX, '');
-  if (sep.trim() === '' && !rawKey.startsWith(LONG_FLAG)) return null;
+  if (!separatesKeyAndValue(sep, rawKey, value)) return null;
   if (credentialKeyValue(key) !== kind) return null;
   if (!fitsValue(kind, value) || !isCredentialLiteral(value)) return null;
   const end = m.index + m[0].length - closingQuote;
@@ -276,7 +288,8 @@ function keyWithWordBefore(text: string, keyStart: number, key: string): string 
  * written apart, names a public, database, cache, host, SSH, PGP or
  * WebSocket key, interface text or a page of results, or a credential
  * `core:token-field` takes (`api_key`, `secret_key`); a blank separator
- * follows anything but a `--flag`; or the value is a path, or not base64
+ * follows anything but a `--flag` or comes before the next flag; or the
+ * value is a path, or not base64
  * of 16, 24, 32 or 64 bytes. Laravel's `base64:` prefix stays readable.
  */
 export function symmetricKeyFieldSpan(m: RegExpExecArray, text: string): RecognizerSpan | null {
@@ -291,7 +304,7 @@ export function symmetricKeyFieldSpan(m: RegExpExecArray, text: string): Recogni
   const named = keyWithWordBefore(text, keyEnd - rawKey.length, key);
   if (NOT_SECRET_KEY.test(named) || namesInterfaceTextOrPage(named)) return null;
   if (credentialKeyValue(key) !== null) return null;
-  if (sep.trim() === '' && !rawKey.startsWith(LONG_FLAG)) return null;
+  if (!separatesKeyAndValue(sep, rawKey, value)) return null;
   if (isNamedPath(value) || !isSymmetricKey(value)) return null;
   const end = m.index + m[0].length;
   const prefix = value.startsWith(BASE64_PREFIX) ? BASE64_PREFIX.length : 0;

@@ -28,6 +28,9 @@ const ADVERSARIAL_UNITS = [
   `eyJhdXRocyI6${'Q'.repeat(64)}\n`,
   `eyJhdXRocyI6${'Q'.repeat(52)}\n`,
   `${'Q'.repeat(76)}\n`,
+  `eyJhdXRocyI6${'Q'.repeat(64)}\\n`,
+  `    eyJhdXRocyI6${'Q'.repeat(64)}\n`,
+  `\n    ${'Q'.repeat(76)}`,
   // The key words and separators of the field recognizers.
   'password',
   'password=',

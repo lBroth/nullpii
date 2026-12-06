@@ -16,6 +16,7 @@ import {
   symmetricKeyFieldSpan,
   tokenFieldSpan,
 } from './credential-fields.js';
+import { DOCKER_CONFIG_AUTH_PATTERN, dockerConfigSpan } from './docker-config.js';
 import { partialPemKeySpan } from './pem-partial.js';
 import type { BackendName, ModelVariant, PiiCategory, UrlRelease } from './types/index.js';
 import type { Recognizer } from './types/recognizer.js';
@@ -80,40 +81,6 @@ export const DEFAULT_MODEL_SHA256: Readonly<Record<string, string>> = {
   'gliner_config.json': 'dec8f0f8a2d78af7d7c5553cf7144abc9bf06774170d9ebca6b831db6e542790',
   'tokenizer_config.json': 'c12b7b3bab6cd638f70b203daf1438bf7fedbeab4728a1e155728af9a5a55687',
 };
-
-/** A base64 character, and the edges of a base64 run. */
-const BASE64_CHAR = '[A-Za-z0-9+/]';
-const NOT_BASE64_BEFORE = '(?<![A-Za-z0-9+/=])';
-const NOT_BASE64_AFTER = '(?![A-Za-z0-9+/=])';
-/** Line widths base64 encoders wrap at: 76 (GNU `base64`, Python's
- * `base64.encodebytes`, MIME) and 64 (`openssl base64`, PEM). */
-const BASE64_WRAP_WIDTHS = [76, 64] as const;
-/** The encodings of `{"auths":` that open a base64 Docker registry
- * config: compact JSON, with a space, or pretty-printed with 2 or 4
- * spaces or a tab. */
-const DOCKER_CONFIG_OPENINGS = [
-  'eyJhdXRocyI6',
-  'eyAiYXV0aHMi',
-  'ewogICJhdXRocyI6',
-  'ewoJImF1dGhz',
-  'ewogICAgImF1dGhz',
-];
-
-/** Regex source of the lines that continue a base64 run wrapped at
- * `width`, after a first line of exactly that width: lines of the width,
- * then a last line of at most the width, with its padding. */
-function base64WrappedLinesSource(width: number): string {
-  return `(?<=${NOT_BASE64_BEFORE}${BASE64_CHAR}{${width}})(?:\\r?\\n${BASE64_CHAR}{${width}}${NOT_BASE64_AFTER})*\\r?\\n${BASE64_CHAR}{1,${width}}={0,2}${NOT_BASE64_AFTER}`;
-}
-
-/** Pattern of `core:docker-config-auth`: a base64 Docker registry
- * config on one line, or wrapped at one of {@link BASE64_WRAP_WIDTHS}.
- * The wrapped lines are taken only after a first run of exactly the
- * width, and each line is read once, so the scan stays linear. */
-const DOCKER_CONFIG_AUTH_PATTERN = new RegExp(
-  `${NOT_BASE64_BEFORE}(?:${DOCKER_CONFIG_OPENINGS.join('|')})${BASE64_CHAR}*(?:${BASE64_WRAP_WIDTHS.map(base64WrappedLinesSource).join('|')}|={0,2})`,
-  'g',
-);
 
 /** Built-in recognizers auto-registered on every `NullPii` instance
  * unless the user passes `recognizers: 'none'` or supplies their own
@@ -470,12 +437,14 @@ export const DEFAULT_RECOGNIZERS: readonly Recognizer[] = [
   // secret, a CI variable holding `~/.docker/config.json`), which holds
   // each registry's `auth`: the encodings of `{"auths":` as compact JSON,
   // with a space, or pretty-printed with 2 or 4 spaces or a tab, on one
-  // line or wrapped as `base64` and `openssl base64` print it.
+  // line or wrapped as `base64` and `openssl base64` print it
+  // (`docker-config.ts`).
   {
     id: 'core:docker-config-auth',
     pattern: DOCKER_CONFIG_AUTH_PATTERN,
     label: 'secret',
     confidence: 0.99,
+    span: dockerConfigSpan,
   },
 
   // ─── Credentials after a credential-named key ─────────────────

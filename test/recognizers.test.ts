@@ -610,20 +610,52 @@ describe('runRecognizers', () => {
       const auth = Buffer.from(`ci:${password}`).toString('base64');
       const auths = { auths: { 'registry.example': { auth }, 'mirror.example': { auth } } };
       const blob = Buffer.from(JSON.stringify(auths, null, 2)).toString('base64');
-      const wrap = (width: number, eol: string): string =>
-        (blob.match(new RegExp(`.{1,${width}}`, 'g')) ?? []).join(eol);
+      const lines = (b64: string, width: number): string[] =>
+        b64.match(new RegExp(`.{1,${width}}`, 'g')) ?? [];
       for (const width of [76, 64]) {
         for (const eol of ['\n', '\r\n']) {
-          const wrapped = wrap(width, eol);
+          const wrapped = lines(blob, width).join(eol);
           expect(wrapped.split(eol).length).toBeGreaterThan(2);
           expect(run(`$ base64 config.json${eol}${wrapped}${eol}$ next`), `${width}`).toEqual([
             wrapped,
           ]);
         }
       }
+      // Indented alike in a YAML block scalar, or apart by a literal \n in a JSON string.
+      const yaml = lines(blob, 76).join('\n    ');
+      expect(run(`data:\n  .dockerconfigjson: |\n    ${yaml}\n  kind: x`)).toEqual([yaml]);
+      for (const escaped of ['\\n', '\\r\\n']) {
+        const json = lines(blob, 76).join(escaped);
+        expect(run(`{"config":"${json}"}`), escaped).toEqual([json]);
+      }
       // A first line of another width is a whole config: the next line is not taken.
       const oneLine = Buffer.from(JSON.stringify(auths)).toString('base64');
       expect(run(`${oneLine}\nQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=`)).toEqual([oneLine]);
+    });
+
+    it('takes a short last line of a wrapped Docker config only when it ends the base64', async () => {
+      const run = await only('core:docker-config-auth');
+      const auth = Buffer.from(`ci:${password}`).toString('base64');
+      const json = (pad: string) =>
+        JSON.stringify({ auths: { 'registry.example': { auth, email: `ci${pad}@ops.example` } } });
+      // A word on the line after the config is not taken, whatever the width.
+      // 57 bytes encode to one 76-character line, with no padding.
+      const pads = Array.from({ length: 57 }, (_, n) => 'a'.repeat(n));
+      const exact = pads
+        .map((pad) => Buffer.from(json(pad)).toString('base64'))
+        .find((b) => b.length % 76 === 0);
+      expect(exact).toBeDefined();
+      const block = (exact?.match(/.{76}/g) ?? []).join('\n');
+      expect(run(`cat <<EOF | base64 -d\n${block}\nEOF\necho done`)).toEqual([block]);
+      const first = block.slice(0, 76);
+      expect(run(`${first}\ndone`)).toEqual([first]);
+      // An unpadded last line that closes the JSON is the config's.
+      const unpadded = pads
+        .map((pad) => Buffer.from(json(pad)).toString('base64'))
+        .find((b) => !b.endsWith('=') && b.length % 76 !== 0);
+      expect(unpadded).toBeDefined();
+      const wrapped = (unpadded?.match(/.{1,76}/g) ?? []).join('\n');
+      expect(run(`${wrapped}\nnext`)).toEqual([wrapped]);
     });
   });
 

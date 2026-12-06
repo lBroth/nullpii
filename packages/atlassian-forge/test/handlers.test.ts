@@ -65,6 +65,18 @@ const jira = vi.hoisted(() => ({
   propertyStatus: 200,
   /** Runs before an atomic swap in the key-value store. */
   beforeSwap: null as null | (() => void),
+  /** The status of every read of the issue; 200 serves it. */
+  readStatus: 200,
+  /** The engine never answers: the run is killed, as by a timeout. */
+  hang: false,
+  /** The number of events in each push. */
+  pushSizes: [] as number[],
+  /** Runs once before the next secret is written. */
+  beforeSecret: null as null | (() => void),
+  /** Secrets written (not deleted). */
+  secretSets: 0,
+  /** Jira never answers: the run is killed while it waits. */
+  jiraHangs: false,
 }));
 
 vi.mock('@forge/api', () => {
@@ -87,6 +99,7 @@ vi.mock('@forge/api', () => {
    * anything: a permission check made as the app always passes. */
   const requestJira =
     (asUser: boolean) => async (path: string, init?: { method?: string; body?: string }) => {
+      if (jira.jiraHangs) return new Promise<never>(() => undefined);
       if (path.startsWith('/rest/api/3/mypermissions')) {
         if (asUser && !jira.browse) return json(404, {});
         const has = (yes: boolean) => ({ havePermission: !asUser || yes });
@@ -106,6 +119,7 @@ vi.mock('@forge/api', () => {
         return value === undefined ? json(404, {}) : json(200, { value });
       }
       if (jira.gone) return json(404, {});
+      if (init?.method !== 'PUT' && jira.readStatus !== 200) return json(jira.readStatus, {});
       if (init?.method === 'PUT') {
         if (jira.editThrows === 'before') throw new Error('network');
         jira.writes.push('edit');
@@ -193,6 +207,10 @@ vi.mock('@forge/kvs', () => ({
     },
     getSecret: async (key: string) => jira.secrets.get(key),
     setSecret: async (key: string, value: unknown) => {
+      const before = jira.beforeSecret;
+      jira.beforeSecret = null;
+      before?.();
+      jira.secretSets++;
       jira.writes.push('secret');
       jira.secrets.set(key, structuredClone(value));
       const after = jira.afterSecret;
@@ -210,7 +228,9 @@ vi.mock('@forge/events', () => ({
   Queue: class {
     async push(events: unknown) {
       if (jira.pushFails) throw new Error('queue down');
-      jira.pushed.push(...(Array.isArray(events) ? events : [events]));
+      const list = Array.isArray(events) ? events : [events];
+      jira.pushSizes.push(list.length);
+      jira.pushed.push(...list);
     }
   },
 }));
@@ -221,6 +241,7 @@ const PEOPLE = ['Mario Rossi', 'Anna Bianchi'];
 vi.mock('../src/engine.js', () => ({
   scanText: async (_root: string, text: string) => {
     if (jira.engineFails) throw new Error('engine failed');
+    if (jira.hang) return new Promise(() => undefined);
     if (jira.failOn !== null && text.includes(jira.failOn)) throw new Error('engine failed');
     jira.scans.push(text);
     jira.duringScan?.();
@@ -261,6 +282,18 @@ const queued = {
 };
 const INDEX_KEY = 'nullpii-in:10000:10001';
 const FAILED_KEY = 'nullpii-failed:10001';
+const ATTEMPTS_KEY = 'nullpii-attempts:10001';
+const DELETED_KEY = 'nullpii-deleted:10001';
+/** Jira said it deleted the issue. */
+const markDeleted = () => jira.kv.set(DELETED_KEY, { until: Date.now() + 60_000 });
+/** Runs what is on the queue, and what that queues, until nothing is left. */
+const drain = async () => {
+  for (let n = 0; jira.pushed.length > 0; n++) {
+    if (n > 10_000) throw new Error('the queue never empties');
+    const event = jira.pushed.shift() as Parameters<typeof scanIssue>[0];
+    await scanIssue(event);
+  }
+};
 
 let logs: string[] = [];
 
@@ -292,6 +325,12 @@ beforeEach(() => {
   jira.editThrows = null;
   jira.propertyStatus = 200;
   jira.beforeSwap = null;
+  jira.readStatus = 200;
+  jira.hang = false;
+  jira.pushSizes.length = 0;
+  jira.beforeSecret = null;
+  jira.secretSets = 0;
+  jira.jiraHangs = false;
   logs = [];
   vi.spyOn(console, 'info').mockImplementation((line: string) => {
     logs.push(line);
@@ -834,16 +873,18 @@ describe('a deleted issue (R3)', () => {
       issue: { id: '10001', key: 'SUP-1', fields: { project: { id: '10000' } } },
     });
     expect(jira.secrets.size).toBe(0);
-    expect(jira.kv.size).toBe(0);
+    // Only the mark that Jira deleted it, which expires.
+    expect([...jira.kv.keys()]).toEqual([DELETED_KEY]);
   });
 });
 
 describe('a scan of an issue deleted before it ran', () => {
   it('is dropped, not retried', async () => {
     jira.gone = true;
-    await scan();
+    markDeleted();
+    await scanIssue({ body: { issueKey: 'SUP-1', issueId: '10001' } });
     expect(jira.scans).toEqual([]);
-    expect(logs).toEqual(['scan of SUP-1 dropped: the issue is gone']);
+    expect(logs).toEqual(['scan of SUP-1 dropped: Jira deleted the issue']);
   });
 });
 
@@ -908,14 +949,15 @@ describe('an error after the originals are saved (N-1)', () => {
     };
     await scan();
     expect(jira.secrets.size).toBe(0);
-    expect(jira.kv.size).toBe(0);
-    expect(logs).toContain('scan of SUP-1 dropped: the issue is gone');
+    expect([...jira.kv.keys()]).toEqual([DELETED_KEY]);
+    expect(logs).toContain('scan of SUP-1 dropped: Jira deleted the issue');
   });
 
   it('clears what a scan of a deleted issue left, when retried with its id', async () => {
     jira.secrets.set(SECRET_KEY, { records: [{ at: '1', fields: { summary: 'x' } }] });
     jira.kv.set(STATE_KEY, {});
     jira.gone = true;
+    markDeleted();
     await scanIssue({ body: { issueKey: 'SUP-1', issueId: '10001' } });
     expect(jira.secrets.size).toBe(0);
     expect(jira.kv.has(STATE_KEY)).toBe(false);
@@ -954,6 +996,13 @@ describe('a lost takeover of an expired lock (N-2)', () => {
 describe('a scan that keeps failing (N-3)', () => {
   const retried = (retryCount: number) =>
     scanIssue({ body: { issueKey: 'SUP-1', issueId: '10001' }, retryContext: { retryCount } });
+  /** Three scans of the same text that fail. */
+  const failThrice = async () => {
+    jira.engineFails = true;
+    await expect(retried(0)).rejects.toThrow('engine failed');
+    await expect(retried(1)).rejects.toThrow('engine failed');
+    await retried(2);
+  };
 
   it('is retried by the queue before the last attempt', async () => {
     jira.engineFails = true;
@@ -962,45 +1011,244 @@ describe('a scan that keeps failing (N-3)', () => {
   });
 
   it('is given up at the last attempt, with a reason code and no text', async () => {
-    jira.engineFails = true;
-    await retried(2);
-    expect(jira.kv.get(FAILED_KEY)).toEqual({ reason: 'error', at: expect.any(String) });
+    await failThrice();
+    expect(jira.kv.get(FAILED_KEY)).toEqual({
+      reason: 'error',
+      hash: expect.stringMatching(/^[0-9a-f]{64}$/),
+      at: expect.any(String),
+    });
     expect(logs).toContain('scan of SUP-1 given up after 3 attempts: error');
     expect(jira.kv.has(LOCK_KEY)).toBe(false);
   });
 
   it('is given up at once on a refusal no retry changes', async () => {
-    jira.propertyStatus = 403;
+    // Jira refuses the app the issue while the model runs.
+    jira.duringScan = () => {
+      jira.readStatus = 403;
+    };
     await scan();
     expect(jira.kv.get(FAILED_KEY)).toMatchObject({ reason: 'jira-403' });
   });
 
+  it('is retried on a 401, which may be a token that expired (nit 5)', async () => {
+    jira.duringScan = () => {
+      jira.readStatus = 401;
+    };
+    await expect(scan()).rejects.toThrow('401');
+    expect(jira.kv.has(FAILED_KEY)).toBe(false);
+  });
+
   it('stops the panel saying it scans, and queues nothing more', async () => {
-    jira.engineFails = true;
-    await retried(2);
+    await failThrice();
     const state = await callPanel('getState');
     expect(state).toMatchObject({ status: 'failed', failure: 'error' });
     expect(jira.pushed).toEqual([]);
   });
 
   it('is tried again when someone asks, and a success clears the failure', async () => {
-    jira.engineFails = true;
-    await retried(2);
+    // The panel queued the scan that failed.
+    await callPanel('getState');
+    jira.pushed.length = 0;
+    await failThrice();
     jira.engineFails = false;
     await callPanel('rescan');
     expect(jira.kv.has(FAILED_KEY)).toBe(false);
+    expect(jira.kv.has(ATTEMPTS_KEY)).toBe(false);
+    expect(jira.pushed).toEqual([queued]);
     expect(await callPanel('getState')).toMatchObject({ status: 'scanning' });
     await scan();
     expect(await callPanel('getState')).toMatchObject({ status: 'scanned', failure: null });
+    expect(jira.kv.has(ATTEMPTS_KEY)).toBe(false);
+  });
+});
+
+describe('a scan killed by a timeout (R3-1)', () => {
+  /** A run the platform kills: no catch, no finally, the lock stays. */
+  const killedRun = async (retryCount?: number) => {
+    jira.hang = true;
+    void scanIssue({
+      body: { issueKey: 'SUP-1', issueId: '10001' },
+      ...(retryCount === undefined ? {} : { retryContext: { retryCount } }),
+    });
+    await new Promise((done) => setTimeout(done, 0));
+    jira.hang = false;
+    // Its lock outlives it, then expires.
+    jira.kv.set(LOCK_KEY, { ...(jira.kv.get(LOCK_KEY) as object), until: Date.now() - 1 });
+  };
+
+  it('counts, so the issue is given up after three, not scanned forever', async () => {
+    await killedRun();
+    await killedRun();
+    await killedRun();
+    jira.scans.length = 0;
+    await scan();
+    expect(jira.scans).toEqual([]);
+    expect(jira.kv.get(FAILED_KEY)).toMatchObject({ reason: 'stopped' });
+    expect(logs).toContain('scan of SUP-1 given up after 3 attempts: stopped');
+    expect(await callPanel('getState')).toMatchObject({ status: 'failed', failure: 'stopped' });
+  });
+
+  it('counts a retried event meeting a stale lock, without starting over', async () => {
+    await killedRun();
+    await killedRun(1);
+    expect(jira.kv.get(ATTEMPTS_KEY)).toMatchObject({ count: 2 });
+  });
+
+  it('is not counted while another scan holds the lock', async () => {
+    jira.kv.set(LOCK_KEY, { token: 'other', until: Date.now() + 60_000 });
+    await scan();
+    await scan();
+    expect(jira.kv.has(ATTEMPTS_KEY)).toBe(false);
+  });
+
+  it('keeps the reason a scan gave up with', async () => {
+    jira.duringScan = () => {
+      jira.readStatus = 403;
+    };
+    await scan();
+    jira.duringScan = null;
+    jira.readStatus = 200;
+    jira.kv.set(ATTEMPTS_KEY, { ...(jira.kv.get(ATTEMPTS_KEY) as object), count: 3 });
+    await scan();
+    expect(jira.kv.get(FAILED_KEY)).toMatchObject({ reason: 'jira-403' });
+    expect(logs).toContain('scan of SUP-1 skipped: given up on this text');
+  });
+});
+
+describe('a failure on another text (nit 3)', () => {
+  it('is past: the panel queues a scan of the new text', async () => {
+    jira.engineFails = true;
+    await expect(scan()).rejects.toThrow();
+    await expect(scan()).rejects.toThrow();
+    await scan();
+    expect(jira.kv.has(FAILED_KEY)).toBe(true);
+    jira.summary = 'Login fails for Anna Bianchi';
+    expect(await callPanel('getState')).toMatchObject({ status: 'scanning', failure: null });
+    expect(jira.pushed).toEqual([queued]);
+  });
+});
+
+describe('"Scan again" (nit 4)', () => {
+  it('queues once however often it is pressed', async () => {
+    await callPanel('rescan');
+    await callPanel('rescan');
+    expect(jira.pushed).toEqual([queued]);
+  });
+});
+
+describe('the issue property, refused (nit 2)', () => {
+  it('does not fail the scan', async () => {
+    jira.propertyStatus = 403;
+    await scan();
+    expect(stored()).toMatchObject({ fields: { summary: { redacted: { PERSON: 1 } } } });
+    expect(jira.kv.has(FAILED_KEY)).toBe(false);
+    expect(logs).toContain('scanned SUP-1: the issue property was not written (403)');
+  });
+});
+
+describe('a job failing before its scan (nit 6)', () => {
+  const retried = (retryCount: number) =>
+    scanIssue({ body: { issueKey: 'SUP-1', issueId: '10001' }, retryContext: { retryCount } });
+
+  it('is retried by the queue, then given up', async () => {
+    jira.readStatus = 500;
+    await expect(retried(1)).rejects.toThrow('500');
+    await retried(2);
+    expect(jira.kv.get(FAILED_KEY)).toMatchObject({ reason: 'jira-500', hash: '' });
+    expect(logs).toContain('scan of SUP-1 given up after 3 attempts: jira-500');
+  });
+
+  it('is given up at once on a refusal', async () => {
+    jira.readStatus = 403;
+    await retried(0);
+    expect(jira.kv.get(FAILED_KEY)).toMatchObject({ reason: 'jira-403' });
+  });
+
+  it('leaves the panel to queue again: the failure is on no known text', async () => {
+    jira.readStatus = 500;
+    await retried(2);
+    jira.readStatus = 200;
+    expect(await callPanel('getState')).toMatchObject({ status: 'scanning' });
+    expect(jira.pushed).toEqual([queued]);
+  });
+
+  it('gives up a check of a deleted project issue too', async () => {
+    jira.readStatus = 500;
+    const check = { forgetIssueId: '10001', projectId: '10000', checks: 0 };
+    await expect(scanIssue({ body: check })).rejects.toThrow('500');
+    await scanIssue({ body: check, retryContext: { retryCount: 2 } });
+    expect(logs).toContain('check of issue 10001 given up after 3 attempts (500)');
+  });
+});
+
+describe('an issue the app cannot find (nit 1)', () => {
+  it('keeps its originals: a security level hides it, Jira did not delete it', async () => {
+    await scan();
+    jira.gone = true;
+    await scanIssue({ body: { issueKey: 'SUP-1', issueId: '10001' } });
+    expect(records()).toHaveLength(1);
+    expect(jira.kv.has(STATE_KEY)).toBe(true);
+    expect(logs).toContain('scan of SUP-1 dropped: not found (404)');
+  });
+
+  it('keeps them when it vanishes during the scan', async () => {
+    await scan();
+    const first = records()?.[0];
+    jira.summary = 'Call Anna Bianchi';
+    jira.duringScan = () => {
+      jira.gone = true;
+    };
+    await scan();
+    expect(records()?.[0]).toEqual(first);
+    expect(jira.kv.has(STATE_KEY)).toBe(true);
+  });
+
+  it('keeps them when a deleted project check cannot find it, before the project is marked', async () => {
+    await scan();
+    jira.gone = true;
+    await scanIssue({ body: { forgetIssueId: '10001', projectId: '10000', checks: 0 } });
+    expect(records()).toHaveLength(1);
+  });
+
+  it('gets no originals stored once Jira deleted it', async () => {
+    markDeleted();
+    await scan();
+    expect(jira.secretSets).toBe(0);
+    expect(jira.summary).toBe('Login fails for Mario Rossi');
+  });
+
+  it('gets no originals kept when the run is killed just after Jira deleted it', async () => {
+    jira.beforeSecret = () => {
+      markDeleted();
+      // Nothing after the write gets to run.
+      jira.jiraHangs = true;
+    };
+    void scan();
+    await new Promise((done) => setTimeout(done, 0));
+    expect(jira.secrets.size).toBe(0);
+  });
+
+  it('gets no originals kept when Jira deletes it as they are written', async () => {
+    // Deleted, and cleared, just before the secret lands.
+    jira.beforeSecret = () => {
+      jira.gone = true;
+      markDeleted();
+    };
+    await scan();
+    expect(jira.secrets.size).toBe(0);
   });
 });
 
 describe('a scan given up, then a user edit', () => {
   it('scans the edit and forgets the failure', async () => {
     jira.engineFails = true;
-    await scanIssue({ body: { issueKey: 'SUP-1' }, retryContext: { retryCount: 2 } });
+    await expect(scan()).rejects.toThrow();
+    await expect(scan()).rejects.toThrow();
+    await scan();
+    expect(jira.kv.has(FAILED_KEY)).toBe(true);
     jira.engineFails = false;
     // The user's edit queues its own scan, which works.
+    jira.summary = 'Login fails for Anna Bianchi';
     await scan();
     expect(jira.kv.has(FAILED_KEY)).toBe(false);
     jira.description = paragraph('Anna Bianchi cannot log in.');
@@ -1052,30 +1300,97 @@ describe('a deleted project (nit 6)', () => {
     expect(jira.kv.get(INDEX_KEY)).toBe('10001');
     jira.gone = true;
     await onProjectDeleted({ project: { id: 10000 } });
-    expect(jira.pushed).toEqual([{ body: { forgetIssueId: '10001', indexKey: INDEX_KEY } }]);
-    for (const event of jira.pushed.splice(0)) {
-      await scanIssue(event as Parameters<typeof scanIssue>[0]);
-    }
+    expect(jira.pushed).toEqual([{ body: { forgetProject: '10000' } }]);
+    await drain();
     expect(jira.secrets.size).toBe(0);
-    expect(jira.kv.size).toBe(0);
+    expect([...jira.kv.keys()]).toEqual(['nullpii-deleted-project:10000']);
   });
 
   it('keeps an issue that moved to another project, noted there', async () => {
     await scan();
     jira.projectId = '20000';
     await onProjectDeleted({ project: { id: '10000' } });
-    for (const event of jira.pushed.splice(0)) {
-      await scanIssue(event as Parameters<typeof scanIssue>[0]);
-    }
+    await drain();
     expect(records()).toHaveLength(1);
     expect(jira.kv.has(INDEX_KEY)).toBe(false);
     expect(jira.kv.get('nullpii-in:20000:10001')).toBe('10001');
   });
 
-  it('finds every issue, page after page', async () => {
+  it('finds every issue, a page per run, at most 50 a push (R3-3)', async () => {
     for (let i = 0; i < 250; i++) jira.kv.set(`nullpii-in:10000:${i}`, String(i));
     jira.kv.set('nullpii-in:100001:9', '9');
+    jira.gone = true;
     await onProjectDeleted({ project: { id: '10000' } });
-    expect(jira.pushed).toHaveLength(250);
+    const checked: string[] = [];
+    let pages = 0;
+    for (let n = 0; jira.pushed.length > 0 && n < 10_000; n++) {
+      const event = jira.pushed.shift() as Parameters<typeof scanIssue>[0];
+      if ('forgetIssueId' in event.body) checked.push(event.body.forgetIssueId);
+      if ('forgetProject' in event.body) pages++;
+      await scanIssue(event);
+    }
+    expect(new Set(checked).size).toBe(250);
+    // Five pages of 50, and the run that finds none left.
+    expect(pages).toBe(6);
+    expect(Math.max(...jira.pushSizes)).toBeLessThanOrEqual(50);
+    expect(jira.kv.get('nullpii-in:100001:9')).toBe('9');
+  });
+
+  it('checks again, later, an issue Jira has not purged yet (R3-3)', async () => {
+    await scan();
+    await onProjectDeleted({ project: { id: '10000' } });
+    // The page, then the check: the issue is still there.
+    await scanIssue(jira.pushed.shift() as Parameters<typeof scanIssue>[0]);
+    await scanIssue(jira.pushed.shift() as Parameters<typeof scanIssue>[0]);
+    expect(jira.pushed).toContainEqual({
+      body: { forgetIssueId: '10001', projectId: '10000', checks: 1 },
+      delayInSeconds: 900,
+    });
+    expect(records()).toHaveLength(1);
+    jira.gone = true;
+    await drain();
+    expect(jira.secrets.size).toBe(0);
+  });
+
+  it('keeps an issue Jira still serves after every check', async () => {
+    await scan();
+    await onProjectDeleted({ project: { id: '10000' } });
+    await drain();
+    expect(records()).toHaveLength(1);
+    expect(jira.kv.get(INDEX_KEY)).toBe('10001');
+    expect(logs).toContain('issue 10001: still in deleted project 10000 after 8 checks: kept');
+  });
+});
+
+describe('a moved issue (R3-2)', () => {
+  const moved = (projectId: string) =>
+    onIssueEvent({
+      eventType: 'avi:jira:updated:issue',
+      issue: { id: '10001', key: 'NEW-1', fields: { project: { id: projectId } } },
+      changelog: { items: [{ field: 'project' }, { field: 'Key' }] },
+    });
+
+  it('is noted under its new project, with no scan queued', async () => {
+    await scan();
+    jira.projectId = '20000';
+    await moved('20000');
+    expect(jira.pushed).toEqual([]);
+    expect(jira.kv.has(INDEX_KEY)).toBe(false);
+    expect(jira.kv.get('nullpii-in:20000:10001')).toBe('10001');
+  });
+
+  it('is forgotten when the new project is deleted', async () => {
+    await scan();
+    jira.projectId = '20000';
+    await moved('20000');
+    jira.gone = true;
+    await onProjectDeleted({ project: { id: '20000' } });
+    await drain();
+    expect(jira.secrets.size).toBe(0);
+  });
+
+  it('is not noted when the app keeps nothing about it', async () => {
+    await moved('20000');
+    expect(jira.kv.size).toBe(0);
   });
 });

@@ -31,8 +31,8 @@ import {
   readIssue,
   readIssueIfAny,
 } from './jira.js';
-import { type OriginalsRecord, readOriginals, withRecord, writeOriginals } from './originals.js';
-import { forgetIssue } from './store.js';
+import { type OriginalsRecord, readOriginals, withRecord } from './originals.js';
+import { forgetIssue, isIssueDeleted, saveOriginals } from './store.js';
 
 type FieldMap<T> = { -readonly [F in ScannedField]: T };
 
@@ -180,7 +180,10 @@ export async function redactIssue(
   const planned = await planWithRecords(issueKey, issue, text, found, previous, at);
   if (planned === null) return null;
   const { plan, records } = planned;
-  await writeOriginals(issue.id, records);
+  if (!(await saveOriginals(issue.id, records))) {
+    console.info(`not redacted ${issueKey}: Jira deleted the issue`);
+    return null;
+  }
   let result: EditResult;
   try {
     result = await writeOnce(issueKey, issue, text, plan, previous);
@@ -210,7 +213,7 @@ async function writeOnce(
   // narrows the window in which a user's edit can be overwritten, it cannot
   // close it.
   if (!sameContent(await readIssue(issueKey), issue)) {
-    await writeOriginals(issue.id, previous);
+    await saveOriginals(issue.id, previous);
     console.info(`not redacted ${issueKey}: the issue changed during the scan`);
     return { status: 0, issue: null };
   }
@@ -218,17 +221,18 @@ async function writeOnce(
   if (result.issue !== null && !unchanged(result.issue, plan.edit, text)) return result;
   // The record would stand for an edit that never happened, and making room
   // for it may have dropped older originals: put the list back.
-  await writeOriginals(issue.id, previous);
+  await saveOriginals(issue.id, previous);
   const why = result.issue === null ? 'refused' : 'ignored';
   console.info(`not redacted ${issueKey}: Jira ${why} the edit (${result.status})`);
   return { status: result.status, issue: null };
 }
 
 /** After a throw between saving the originals and the end of the edit: an
- * issue that is gone takes its originals with it; one still as the scan read
+ * issue Jira deleted takes its originals with it; one still as the scan read
  * it was not edited, so the originals list goes back as it was; one that
- * changed may hold the app's edit, so the record stays. Failing here too is
- * logged, and the first error is the one thrown. */
+ * changed may hold the app's edit, and one the app cannot read (not found:
+ * deleted, or hidden by an issue security level) may too, so the record
+ * stays. Failing here too is logged, and the first error is the one thrown. */
 async function settleAfterError(
   issueKey: string,
   issue: Issue,
@@ -236,11 +240,13 @@ async function settleAfterError(
 ): Promise<void> {
   try {
     const now = await readIssueIfAny(issueKey);
-    if (now === null) {
-      await forgetIssue(issue.id, issue.projectId);
-      console.info(`issue ${issue.id} gone during its redaction: cleared its originals and state`);
-    } else if (sameContent(now, issue)) {
-      await writeOriginals(issue.id, previous);
+    if (now === null && (await isIssueDeleted(issue.id))) {
+      await forgetIssue(issue.id);
+      console.info(
+        `issue ${issue.id} deleted during its redaction: cleared its originals and state`,
+      );
+    } else if (now !== null && sameContent(now, issue)) {
+      await saveOriginals(issue.id, previous);
     }
   } catch (err) {
     const status = err instanceof JiraError ? ` (${err.status})` : '';

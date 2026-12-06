@@ -3,6 +3,7 @@
 # Build the upload directory first: npm run package -- <model dir>
 modules:
   trigger:
+    # Scans on a text change; every update also notes a moved issue's project.
     - key: issue-text-changed
       function: on-issue-event-fn
       events:

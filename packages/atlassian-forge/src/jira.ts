@@ -63,7 +63,8 @@ export async function readIssue(issueKey: string): Promise<Issue> {
   return issue;
 }
 
-/** The issue, by key or id, or `null` when Jira has none (it was deleted). */
+/** The issue, by key or id, or `null` when Jira answers not found: deleted,
+ * or hidden from the app by an issue security level. */
 export async function readIssueIfAny(issueKey: string): Promise<Issue | null> {
   const res = await asApp().requestJira(
     route`/rest/api/3/issue/${issueKey}?fields=summary,description,project`,

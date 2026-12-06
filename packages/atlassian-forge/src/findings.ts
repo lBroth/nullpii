@@ -45,6 +45,11 @@ export function textHash(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex');
 }
 
+/** One hash for all the text the app scans in an issue. */
+export function issueTextHash(text: Readonly<Record<ScannedField, string>>): string {
+  return textHash(JSON.stringify(SCANNED_FIELDS.map((f) => text[f])));
+}
+
 export function fieldFindings(text: string, findings: readonly Finding[]): FieldFindings {
   return {
     hash: textHash(text),

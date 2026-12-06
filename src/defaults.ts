@@ -459,8 +459,7 @@ export const DEFAULT_RECOGNIZERS: readonly Recognizer[] = [
   },
   // The token after `Bearer` (RFC 6750 §2.1, b64token): at least 16
   // characters with a letter and a digit, so a word stays readable; a
-  // template (`Bearer ${token}`, `Bearer <token>`) never matches, and a
-  // file path (`Bearer /usr/local/bin/tool2`) is not taken.
+  // template (`Bearer ${token}`, `Bearer <token>`) never matches.
   {
     id: 'core:bearer-token',
     pattern: /(?<=\bBearer[ \t]{1,4})[A-Za-z0-9._~+/\-]{16,4096}={0,2}(?![A-Za-z0-9._~+/=\-])/gi,

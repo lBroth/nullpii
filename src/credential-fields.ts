@@ -38,9 +38,11 @@ const MAX_KEY_CHARS = 64;
 /** A command-line flag's dashes. */
 const FLAG_PREFIX = /^-{1,2}/;
 const LONG_FLAG = '--';
-/** What a command-line flag starts with: after a bare flag
- * (`psql --password --username admin`), the next flag, not a value. */
-const FLAG_START = '-';
+/** A command-line flag: after a bare flag (`psql --password --username
+ * admin`), the next flag, not a value. A dash and one letter (`-W`), or
+ * two dashes and a lower-case word, with its value (`--dbname=mydb`); a
+ * value such as `-Xy9secretQ` is not one. */
+const NEXT_FLAG = /^(?:-[A-Za-z]|--[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?:=\S*)?)$/;
 
 /** Longest value taken. */
 const MAX_VALUE_CHARS = 256;
@@ -165,7 +167,7 @@ export function isPathShaped(value: string): boolean {
  * takes no value there). */
 function separatesKeyAndValue(sep: string, rawKey: string, value: string): boolean {
   if (sep.trim() !== '') return true;
-  return rawKey.startsWith(LONG_FLAG) && !value.startsWith(FLAG_START);
+  return rawKey.startsWith(LONG_FLAG) && !NEXT_FLAG.test(value);
 }
 
 /** True when `value` is long enough, and varied enough, for a `kind`

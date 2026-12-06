@@ -285,6 +285,9 @@ describe('core:password-field and core:token-field', () => {
       expect(masked(text), text).toEqual([]);
     }
     expect(masked(`mysql --password ${password} -u root`)).toEqual([password]);
+    // A value that only starts with a dash is still a value.
+    const dashed = ['-Xy9', 'secret', 'Q'].join('');
+    expect(masked(`tool --password ${dashed}`)).toEqual([dashed]);
   });
 
   it('leave the caption after an interface-action password key readable, not a token or a new password', () => {

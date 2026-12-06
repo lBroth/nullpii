@@ -20,6 +20,12 @@ modules:
       function: on-project-deleted-fn
       events:
         - avi:jira:deleted:project
+  # The issues a deleted project still holds, checked again every 6 hours
+  # while the project's mark lasts (7 days).
+  scheduledTrigger:
+    - key: deleted-projects-recheck
+      function: recheck-projects-fn
+      interval: hour
   consumer:
     - key: scan-consumer
       queue: nullpii-scan
@@ -68,6 +74,8 @@ modules:
       handler: index.onIssueDeleted
     - key: on-project-deleted-fn
       handler: index.onProjectDeleted
+    - key: recheck-projects-fn
+      handler: index.recheckDeletedProjects
     - key: scan-issue-fn
       handler: index.scanIssue
       timeoutSeconds: 900

@@ -20,7 +20,7 @@
 // findings and scan inline only when the text changed after the last scan.
 
 import ResolverModule from '@forge/resolver';
-import { type IssueEvent, runCheck, runProjectPage } from './cleanup.js';
+import { type IssueEvent, giveUpCheck, runCheck, runProjectPage } from './cleanup.js';
 import { scanText } from './engine.js';
 import {
   SCANNED_FIELDS,
@@ -53,6 +53,7 @@ import {
   indexIssue,
   isIssueDeleted,
   lockKey,
+  noteNewIssue,
   queuedKey,
   readFailure,
   readState,
@@ -62,7 +63,7 @@ import {
   writeState,
 } from './store.js';
 
-export { onIssueDeleted, onProjectDeleted } from './cleanup.js';
+export { onIssueDeleted, onProjectDeleted, recheckDeletedProjects } from './cleanup.js';
 
 /** Set at build time (scripts/package.mjs). */
 declare const __NULLPII_VERSION__: string;
@@ -85,19 +86,24 @@ const MAX_ATTEMPTS = 3;
  * token that expired mid-run, and counts as an attempt. */
 const PERMANENT_STATUSES: ReadonlySet<number> = new Set([400, 403]);
 const NOT_FOUND = 404;
+/** The changelog field of a move to another project. */
+const PROJECT_FIELD = 'project';
 
 /** Queue a scan when an issue is created or its summary or description
  * changes. Every issue event first notes the project the issue is in now: a
- * move changes it and sends no text change. */
+ * move changes it and sends no text change. A move is noted even for an
+ * issue the app has not noted yet: its first scan may have read the project
+ * before the move, and leaves a note already there alone. */
 export async function onIssueEvent(event: IssueEvent): Promise<void> {
   const issueKey = event.issue?.key;
   const issueId = event.issue?.id;
   const projectId = event.issue?.fields?.project?.id;
+  const items = event.changelog?.items;
   if (issueId !== undefined && projectId !== undefined) {
-    await reindexIfKnown(String(projectId), issueId);
+    const moved = items?.some((i) => i.field?.toLowerCase() === PROJECT_FIELD) === true;
+    await (moved ? indexIssue : reindexIfKnown)(String(projectId), issueId);
   }
   if (issueKey === undefined) return;
-  const items = event.changelog?.items;
   if (items !== undefined && !items.some((i) => SCANNED_FIELDS.includes(i.field as ScannedField))) {
     return;
   }
@@ -130,6 +136,9 @@ async function mirrorFindings(issueKey: string, state: Parameters<typeof writeFi
     console.info(`scanned ${issueKey}: the issue property was not written (${err.status})`);
   }
 }
+
+/** The text hash of a failure before the issue's text was read. */
+const BEFORE_TEXT = '';
 
 /** Gives up scanning an issue's text: records why, as a code, and the hash
  * of the text, so a new text is scanned anew. */
@@ -168,16 +177,10 @@ async function scanLocked(
     await giveUp(issueKey, issueId, 'stopped', progress.hash, MAX_ATTEMPTS);
     return;
   }
-  await indexIssue(issue.projectId, issueId);
+  await noteNewIssue(issue.projectId, issueId);
   const previous = await readState(issueId);
   const found = await scanFields(text);
   const redacted = await redactIssue(issueKey, issue, text, found);
-  // Deleted while the model ran: nothing of it is to be kept.
-  if (await isIssueDeleted(issueId)) {
-    await forgetIssue(issueId);
-    console.info(`scan of ${issueKey} dropped: Jira deleted the issue`);
-    return;
-  }
   const v = __NULLPII_VERSION__;
   // The counts first, before anything else can fail: a retry would find
   // nothing left to redact, and the counts would never reach the state.
@@ -188,6 +191,13 @@ async function scanLocked(
   await writeState(issueId, state);
   await mirrorFindings(issueKey, state);
   await Promise.all([clearQueued(issueId), clearFailure(issueId), clearAttempts(issueId)]);
+  // Deleted while the model ran or the state was written: the deletion may
+  // have cleared it before the writes above, and nothing of it is to be kept.
+  if (await isIssueDeleted(issueId)) {
+    await forgetIssue(issueId);
+    console.info(`scan of ${issueKey} dropped: Jira deleted the issue`);
+    return;
+  }
   // Counts and sizes only: never the text or what was found in it.
   const chars = SCANNED_FIELDS.reduce((n, f) => n + text[f].length, 0);
   const total = SCANNED_FIELDS.reduce((n, f) => n + found[f].length, 0);
@@ -288,9 +298,10 @@ async function giveUpJob(body: QueueBody, err: unknown, attempts: number): Promi
   const status = err instanceof JiraError ? ` (${err.status})` : '';
   if ('issueKey' in body && body.issueId !== undefined) {
     const reason = err instanceof JiraError ? `jira-${err.status}` : 'error';
-    await giveUp(body.issueKey, body.issueId, reason, '', attempts);
+    await giveUp(body.issueKey, body.issueId, reason, BEFORE_TEXT, attempts);
     return;
   }
+  if ('forgetIssueId' in body) await giveUpCheck(body);
   const what =
     'forgetProject' in body
       ? `clearing of project ${body.forgetProject}`
@@ -389,9 +400,12 @@ async function panelState(issueKey: string): Promise<PanelState> {
       truncated: found?.truncated ?? false,
     };
   });
-  // Given up on this very text: say so, and queue nothing until someone asks
-  // to scan again. A failure on another text is past.
-  const failed = stale && failure?.hash === issueTextHash(text) ? failure : null;
+  // Given up on this very text, or before any text was read: say so, and
+  // queue nothing until a scan works or someone asks to scan again. A
+  // failure on another text is past.
+  const failedOn = failure?.hash;
+  const failed =
+    stale && (failedOn === BEFORE_TEXT || failedOn === issueTextHash(text)) ? failure : null;
   if (stale && failed === null) await queueOnce(issueKey, issue.id);
   return {
     status: failed !== null ? 'failed' : stale ? 'scanning' : 'scanned',

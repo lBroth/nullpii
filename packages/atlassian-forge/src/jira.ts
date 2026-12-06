@@ -19,10 +19,18 @@ export class JiraError extends Error {
   constructor(
     what: string,
     readonly status: number,
+    /** Seconds Jira asked the app to wait (`Retry-After`), when it did. */
+    readonly retryAfter?: number,
   ) {
     super(`Jira ${what}: ${status}`);
     this.name = 'JiraError';
   }
+}
+
+/** The `Retry-After` of a response in seconds, when it gives one as a number. */
+function retryAfter(res: { readonly headers?: { get(name: string): string | null } }) {
+  const value = Number(res.headers?.get('Retry-After') ?? Number.NaN);
+  return Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
 /** The text fields of an issue as Jira stores them, and where it is. */
@@ -70,7 +78,7 @@ export async function readIssueIfAny(issueKey: string): Promise<Issue | null> {
     route`/rest/api/3/issue/${issueKey}?fields=summary,description,project`,
   );
   if (res.status === NOT_FOUND) return null;
-  if (!res.ok) throw new JiraError(`GET issue ${issueKey}`, res.status);
+  if (!res.ok) throw new JiraError(`GET issue ${issueKey}`, res.status, retryAfter(res));
   return toIssue((await res.json()) as IssueJson);
 }
 

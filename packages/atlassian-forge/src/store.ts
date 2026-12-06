@@ -19,10 +19,20 @@
 //                           the project the issue is in, both ways: Jira sends
 //                           no issue events when a whole project is deleted,
 //                           so this is how its issues are found
+//   nullpii-checking:<project id>:<id>
+//                           an issue of a deleted project whose check is
+//                           queued
+//   nullpii-kept:<project id>:<0|1>:<id>
+//                           an issue a deleted project still held when it was
+//                           checked: the next pass checks it again. Passes
+//                           take turns between the two, so the checks of a
+//                           pass never add to the notes it goes through.
 //   nullpii-deleted:<id>, nullpii-deleted-project:<project id>
 //                           Jira said the issue or the project was deleted. A
 //                           404 alone never means deleted: an issue security
-//                           level also hides an issue from the app.
+//                           level also hides an issue from the app. A
+//                           project's mark also says when its kept issues are
+//                           checked again.
 //   nullpii-originals:<id>  the originals, a secret (see originals.ts)
 //
 // Counts, offsets, ids, hashes and reason codes only, outside the secret.
@@ -41,12 +51,29 @@ const projectPrefix = (projectId: string) => `nullpii-in:${projectId}:`;
 export const indexKey = (projectId: string, issueId: string) =>
   `${projectPrefix(projectId)}${issueId}`;
 const projectOfKey = (issueId: string) => `nullpii-project-of:${issueId}`;
+const checkingKey = (projectId: string, issueId: string) =>
+  `nullpii-checking:${projectId}:${issueId}`;
+/** The two turns of the notes passes over a deleted project keep. */
+const KEPT_SLOTS = [0, 1] as const;
+const keptPrefix = (projectId: string, slot: number) => `nullpii-kept:${projectId}:${slot}:`;
+/** Where pass `pass` over a deleted project keeps issues, */
+const keptSlot = (pass: number) => pass % KEPT_SLOTS.length;
+/** and the notes it goes through: the issues of the project for the first
+ * pass, then what the pass before kept. */
+const passPrefix = (projectId: string, pass: number) =>
+  pass === 0 ? projectPrefix(projectId) : keptPrefix(projectId, keptSlot(pass - 1));
 const deletedKey = (issueId: string) => `nullpii-deleted:${issueId}`;
-const deletedProjectKey = (projectId: string) => `nullpii-deleted-project:${projectId}`;
+const DELETED_PROJECT_PREFIX = 'nullpii-deleted-project:';
+const deletedProjectKey = (projectId: string) => `${DELETED_PROJECT_PREFIX}${projectId}`;
 
 /** How long the app remembers that Jira deleted an issue or a project: long
  * past any scan or check that may still run on it. */
 const TOMBSTONE_DAYS = 7;
+const TOMBSTONE_MS = TOMBSTONE_DAYS * 24 * 3600 * 1000;
+/** How often the issues a deleted project still holds are checked again. */
+export const RECHECK_EVERY_MS = 6 * 3600 * 1000;
+/** Marks read per query: the most Forge returns. */
+const QUERY_LIMIT = 100;
 
 export async function readState(issueId: string): Promise<IssueFindings | null> {
   return (await kvs.get<IssueFindings>(stateKey(issueId))) ?? null;
@@ -162,6 +189,20 @@ export async function indexIssue(projectId: string, issueId: string): Promise<vo
   if (before !== projectId) await kvs.set(projectOfKey(issueId), projectId);
 }
 
+/** Notes the project of an issue the app has not noted yet. A note already
+ * there is left alone: issue events keep it current, and the project this
+ * scan read may be older than a move an event already noted. */
+export async function noteNewIssue(projectId: string, issueId: string): Promise<void> {
+  try {
+    await kvs.set(projectOfKey(issueId), projectId, { keyPolicy: 'FAIL_IF_EXISTS' });
+  } catch (err) {
+    // Not there: the write failed for another reason.
+    if ((await kvs.get<string>(projectOfKey(issueId))) === undefined) throw err;
+    return;
+  }
+  await kvs.set(indexKey(projectId, issueId), issueId);
+}
+
 /** Moves the note of an issue the app keeps something about to its project
  * now; an issue it knows nothing of is left to its first scan. */
 export async function reindexIfKnown(projectId: string, issueId: string): Promise<void> {
@@ -169,36 +210,58 @@ export async function reindexIfKnown(projectId: string, issueId: string): Promis
   if (before !== undefined && before !== projectId) await indexIssue(projectId, issueId);
 }
 
-/** Up to `limit` issues noted in the project: `[index key, issue id]`. Always
- * the first page: query cursors may not be stable, so the caller removes the
- * notes it has dealt with and asks again. */
-export async function indexPage(
+/** Up to `limit` issues pass `pass` over a deleted project still has to go
+ * through: `[note key, issue id]`. Always the first page: query cursors may
+ * not be stable, so the caller moves the notes it has dealt with aside
+ * ({@link startCheck}) and asks again. */
+export async function passPage(
   projectId: string,
+  pass: number,
   limit: number,
 ): Promise<Array<[string, string]>> {
   const page = await kvs
     .query()
-    .where('key', WhereConditions.beginsWith(projectPrefix(projectId)))
+    .where('key', WhereConditions.beginsWith(passPrefix(projectId, pass)))
     .limit(limit)
     .getMany<string>();
   return page.results.map(({ key, value }) => [key, value]);
 }
 
-export async function dropIndexKey(key: string): Promise<void> {
-  await kvs.delete(key);
+/** Takes an issue of a deleted project off the notes a pass goes through
+ * while its check is queued; the check concludes it ({@link concludeCheck}). */
+export async function startCheck(noteKey: string, projectId: string, issueId: string) {
+  await kvs.set(checkingKey(projectId, issueId), issueId);
+  await kvs.delete(noteKey);
+}
+
+/** Ends the check of an issue of a deleted project. `keptBy`: the pass that
+ * keeps it (Jira still has it in that project, or the check was given up),
+ * for the next pass to check again, if the app still knows the issue there;
+ * `null` when it was forgotten or moved. */
+export async function concludeCheck(projectId: string, issueId: string, keptBy: number | null) {
+  if (keptBy !== null && (await kvs.get<string>(projectOfKey(issueId))) === projectId) {
+    await kvs.set(`${keptPrefix(projectId, keptSlot(keptBy))}${issueId}`, issueId);
+  }
+  await kvs.delete(checkingKey(projectId, issueId));
 }
 
 /** A mark that something was deleted, until a time. */
 interface Tombstone {
   /** Epoch ms. */
   readonly until: number;
+  /** Epoch ms, for a project: when its kept issues are next checked, */
+  readonly recheckAt?: number;
+  /** and the number of that pass (the first, on the event, is 0). */
+  readonly pass?: number;
 }
 
-async function mark(key: string): Promise<void> {
-  const until = Date.now() + TOMBSTONE_DAYS * 24 * 3600 * 1000;
-  await kvs.set(key, { until } satisfies Tombstone, {
-    ttl: { value: TOMBSTONE_DAYS, unit: 'DAYS' },
-  });
+async function mark(key: string, recheck: boolean): Promise<void> {
+  const now = Date.now();
+  const value: Tombstone = {
+    until: now + TOMBSTONE_MS,
+    ...(recheck ? { recheckAt: now + RECHECK_EVERY_MS, pass: 0 } : {}),
+  };
+  await kvs.set(key, value, { ttl: { value: TOMBSTONE_DAYS, unit: 'DAYS' } });
 }
 
 /** A key past its TTL may still be read for a while: the time in the value
@@ -208,10 +271,43 @@ async function marked(key: string): Promise<boolean> {
   return value !== undefined && value.until > Date.now();
 }
 
-export const markIssueDeleted = (issueId: string) => mark(deletedKey(issueId));
+export const markIssueDeleted = (issueId: string) => mark(deletedKey(issueId), false);
 export const isIssueDeleted = (issueId: string) => marked(deletedKey(issueId));
-export const markProjectDeleted = (projectId: string) => mark(deletedProjectKey(projectId));
+export const markProjectDeleted = (projectId: string) => mark(deletedProjectKey(projectId), true);
 export const isProjectDeleted = (projectId: string) => marked(deletedProjectKey(projectId));
+
+/** A pass over the issues a deleted project still holds. */
+export interface Pass {
+  readonly projectId: string;
+  readonly pass: number;
+}
+
+/** The deleted projects whose kept issues are due to be checked again, with
+ * the number of the pass, each set to be checked again
+ * {@link RECHECK_EVERY_MS} later. Until the mark expires: past that, what is
+ * still kept stays. */
+export async function projectsDueForRecheck(): Promise<Pass[]> {
+  const due: Pass[] = [];
+  const now = Date.now();
+  let cursor: string | undefined;
+  do {
+    let query = kvs
+      .query()
+      .where('key', WhereConditions.beginsWith(DELETED_PROJECT_PREFIX))
+      .limit(QUERY_LIMIT);
+    if (cursor !== undefined) query = query.cursor(cursor);
+    const page = await query.getMany<Tombstone>();
+    for (const { key, value } of page.results) {
+      if (value.until <= now || (value.recheckAt ?? 0) > now) continue;
+      const ttl = { value: Math.ceil((value.until - now) / 1000), unit: 'SECONDS' as const };
+      const pass = (value.pass ?? 0) + 1;
+      await kvs.set(key, { ...value, recheckAt: now + RECHECK_EVERY_MS, pass }, { ttl });
+      due.push({ projectId: key.slice(DELETED_PROJECT_PREFIX.length), pass });
+    }
+    cursor = page.nextCursor;
+  } while (cursor !== undefined);
+  return due;
+}
 
 /** Stores the originals of an issue, unless Jira deleted it. The mark is read
  * again after the write: a deletion that cleared the issue meanwhile would
@@ -239,6 +335,12 @@ export async function forgetIssue(issueId: string): Promise<void> {
     kvs.delete(failedKey(issueId)),
     kvs.delete(attemptsKey(issueId)),
     kvs.delete(projectOfKey(issueId)),
-    ...(projectId === undefined ? [] : [kvs.delete(indexKey(projectId, issueId))]),
+    ...(projectId === undefined
+      ? []
+      : [
+          kvs.delete(indexKey(projectId, issueId)),
+          kvs.delete(checkingKey(projectId, issueId)),
+          ...KEPT_SLOTS.map((slot) => kvs.delete(`${keptPrefix(projectId, slot)}${issueId}`)),
+        ]),
   ]);
 }

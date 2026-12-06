@@ -18,12 +18,17 @@ export interface ScanRequest {
 /** One page of the issues the app noted in a deleted project. */
 export type ProjectPageRequest = {
   readonly forgetProject: string;
+  /** The pass over the project's issues: 0 on the deletion, then one more
+   * every few hours over what the pass before kept. */
+  readonly pass: number;
 };
 
 /** A check of one issue of a deleted project. */
 export type CheckRequest = {
   readonly forgetIssueId: string;
   readonly projectId: string;
+  /** The pass that queued the check. */
+  readonly pass: number;
   /** Checks made so far that found the issue still in the deleted project. */
   readonly checks: number;
 };
@@ -32,6 +37,9 @@ export type QueueBody = ScanRequest | ProjectPageRequest | CheckRequest;
 
 /** The most events one push takes. */
 export const PUSH_BATCH = 50;
+/** Checks of deleted projects' issues running at once: thousands queued in
+ * minutes would hit Jira's rate limits. */
+const CHECK_CONCURRENCY = { key: 'nullpii-check', limit: 5 } as const;
 
 /** Queues a scan of the issue. The queue runs one scan of an issue at a time
  * (its concurrency key); the scan lock holds whatever the queue does. */
@@ -56,6 +64,7 @@ export async function queueAll(
     await queue.push(
       bodies.slice(i, i + PUSH_BATCH).map((body) => ({
         body,
+        ...('forgetIssueId' in body ? { concurrency: CHECK_CONCURRENCY } : {}),
         ...(delayInSeconds > 0 ? { delayInSeconds } : {}),
       })),
     );

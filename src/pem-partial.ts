@@ -50,6 +50,8 @@ const HEADER_NAMES = [
 const HEADER_NAME_END = ': ';
 const PADDING = '=';
 const TRAILING_PADDING = /=+$/;
+/** A blank or a line break. */
+const BLANK = /\s/;
 /** Quotes that close a string holding a key (`"-----BEGIN …\\n…"`). */
 const STRING_QUOTES = '"\'`';
 /** Most `=` a base64 run ends in. */
@@ -210,7 +212,7 @@ function isLastPiece(
   const end = from + run.length;
   if (run.length === 0) return false;
   if (trailerAt(text, end, kind, trailer)) return true;
-  if (end === text.length) return true;
+  if (onlyBlanksAfter(text, end)) return true;
   const edge =
     STRING_QUOTES.includes(text.charAt(end)) || endsIndentedBlock(text, end, depth, kind);
   return edge && isCutOffPiece(run);
@@ -231,7 +233,7 @@ function isFirstPiece(
   header: string,
 ): boolean {
   const lineStart = text.endsWith(depth, start) ? start - depth.length : start;
-  if (lineStart === 0) return true;
+  if (onlyBlanksBefore(text, lineStart)) return true;
   const sep = separatorBefore(text, lineStart, kind);
   if (sep > 0 && text.endsWith(header, lineStart - sep)) return true;
   const edge =
@@ -248,11 +250,28 @@ function isFirstPiece(
  * other lines of the same indentation (`EOF2` after a heredoc, `v2`
  * before a block, a word after a key flattened onto one line) stays
  * readable: nothing tells it from text. At the very start or end of the
- * text, any piece is taken. Without these, up to {@link MIN_LINE_CHARS}
+ * text, blanks and line breaks aside (a final newline), any piece is
+ * taken. Without these, up to {@link MIN_LINE_CHARS}
  * − 1 characters of key were left in clear.
  */
 function isCutOffPiece(run: string): boolean {
   return NON_LETTER_BASE64.test(run);
+}
+
+/** True when only blanks and line breaks follow `i`: the end of the
+ * text, a final newline included. Each walk scans a stretch of blanks of
+ * its own, so the scan stays linear. */
+function onlyBlanksAfter(text: string, i: number): boolean {
+  let j = i;
+  while (j < text.length && BLANK.test(text.charAt(j))) j++;
+  return j === text.length;
+}
+
+/** True when only blanks and line breaks come before `i`. */
+function onlyBlanksBefore(text: string, i: number): boolean {
+  let j = i;
+  while (j > 0 && BLANK.test(text.charAt(j - 1))) j--;
+  return j === 0;
 }
 
 /** True when the indented block holding a body ends at the line break

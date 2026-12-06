@@ -363,7 +363,7 @@ describe('runRecognizers', () => {
       const padded = [head, pemLine, 'QQ=='].join('\n');
       expect(run(`${padded}\nnext`)).toEqual([padded]);
       const heredoc = [head, pemLine, pemLine].join('\n');
-      expect(run(`cat > id <<EOF\n${heredoc}\nEOF\n`)).toEqual([heredoc]);
+      expect(run(`cat > id <<EOF\n${heredoc}\nEOF\nchmod 600 id\n`)).toEqual([heredoc]);
     });
 
     it('catches PEM body lines and the trailer when the header is cut off', async () => {
@@ -388,6 +388,13 @@ describe('runRecognizers', () => {
         const block = [head, pemLine, pemLine, piece].join('\n');
         expect(run(block), piece).toEqual([block]);
       }
+      // A final newline still ends the text.
+      for (const end of ['\n', '\r\n', '\n  \n']) {
+        const block = [head, pemLine, 'Ab3'].join('\n');
+        expect(run(`${block}${end}`), JSON.stringify(end)).toEqual([block]);
+        const tail = ['Ab3', pemLine, foot].join('\n');
+        expect(run(`${end}${tail}`), JSON.stringify(end)).toEqual([tail]);
+      }
       const escaped = [head, pemLine, 'Q1w'].join('\\n');
       expect(run(`{"key": "${escaped}"}`)).toEqual([escaped]);
       const yamlEnd = [`  ${head}`, `  ${pemLine}`, '  Ab1/c'].join('\n');
@@ -409,7 +416,7 @@ describe('runRecognizers', () => {
       const head = pemMarker('BEGIN', 'PRIVATE KEY');
       const foot = pemMarker('END', 'PRIVATE KEY');
       const body = [head, pemLine, pemLine].join('\n');
-      expect(run(`${body}\nEOF\n`)).toEqual([body]);
+      expect(run(`${body}\nEOF\nls`)).toEqual([body]);
       expect(run(`cat > k <<EOF2\n${body}\nEOF2\nls`)).toEqual([body]);
       expect(run(`${body}\n2024-01-01 10:00 next`)).toEqual([body]);
       // A piece followed by other lines is not told from text: left in clear.

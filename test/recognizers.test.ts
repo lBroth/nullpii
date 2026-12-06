@@ -397,6 +397,10 @@ describe('runRecognizers', () => {
       }
       const escaped = [head, pemLine, 'Q1w'].join('\\n');
       expect(run(`{"key": "${escaped}"}`)).toEqual([escaped]);
+      // A literal line break before the closing quote still ends the string.
+      for (const lineBreak of ['\\n', '\\r\\n']) {
+        expect(run(`{"key": "${escaped}${lineBreak}"}`), lineBreak).toEqual([escaped]);
+      }
       const yamlEnd = [`  ${head}`, `  ${pemLine}`, '  Ab1/c'].join('\n');
       expect(run(`key: |\n${yamlEnd}\nnext: x`)).toEqual([yamlEnd.trimStart()]);
       // Header cut off: the first piece starts the text, the string or the
@@ -543,6 +547,8 @@ describe('runRecognizers', () => {
       expect(run('amqp://bus:ab@cd:ef@gh1@mq.example')).toEqual(['ab']);
       const pw = ['Xy9Kq2', 'Lm'].join('');
       expect(run(`git+ssh://u:${pw}@host:repo@v1.2`)).toEqual([pw]);
+      // When the password read is no literal, the one up to the first @ is.
+      expect(run(`pg://u:${pw}@your_password_here@db.example/x`)).toEqual([pw]);
       // A user name may hold # or ?, as before.
       for (const user of ['user#1', 'us?er']) {
         expect(run(`ftp://${user}:${pw}@host.example/x`), user).toEqual([pw]);

@@ -217,8 +217,19 @@ function isLastPiece(
   if (trailerAt(text, end, kind, trailer)) return true;
   if (kind === FLATTENED) return false;
   if (onlyBlanksAfter(text, end)) return mayBeCutPiece(run);
-  const edge = isCharAt(text, end, STRING_QUOTES) || endsIndentedBlock(text, end, depth, kind);
+  const edge = endsString(text, end) || endsIndentedBlock(text, end, depth, kind);
   return edge && isCutOffPiece(run);
+}
+
+/** True when the string holding a key closes at `end`: a quote, or a
+ * literal `\\n` or `\\r\\n` then a quote (`…\\nAb3\\n"}`). */
+function endsString(text: string, end: number): boolean {
+  for (const lineBreak of ['', ESCAPED_LF, ESCAPED_CRLF]) {
+    if (text.startsWith(lineBreak, end) && isCharAt(text, end + lineBreak.length, STRING_QUOTES)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**

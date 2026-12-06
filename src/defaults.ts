@@ -20,7 +20,7 @@ import {
 import { DOCKER_CONFIG_AUTH_PATTERN, dockerConfigSpan } from './docker-config.js';
 import { partialPemKeySpan } from './pem-partial.js';
 import type { BackendName, ModelVariant, PiiCategory, UrlRelease } from './types/index.js';
-import type { Recognizer } from './types/recognizer.js';
+import type { Recognizer, RecognizerSpan } from './types/recognizer.js';
 import {
   base58CheckValid,
   basicCredentialsValid,
@@ -119,6 +119,21 @@ const URL_USERINFO_PASSWORD_PATTERN = new RegExp(
   `${USERINFO_BEFORE_PASSWORD}(?:${USERINFO_PASSWORD_TO_HOST}|${USERINFO_PASSWORD_TO_FIRST_AT})`,
   'g',
 );
+/** The reading before 0.6.0, from where a password starts. */
+const USERINFO_PASSWORD_TO_FIRST_AT_AT = new RegExp(USERINFO_PASSWORD_TO_FIRST_AT, 'y');
+
+/** `Recognizer.span` hook of `core:url-userinfo-password`: the password
+ * the pattern read, or, when that is no literal (`pw@your_key_here`
+ * reads as a placeholder), the reading up to the first `@` if it is one:
+ * a reading added in 0.6.0 never leaves in clear what the one before
+ * masked. */
+function userinfoPasswordSpan(m: RegExpExecArray, text: string): RecognizerSpan | null {
+  if (userinfoPasswordLiteral(m[0])) return { start: m.index, end: m.index + m[0].length };
+  USERINFO_PASSWORD_TO_FIRST_AT_AT.lastIndex = m.index;
+  const first = USERINFO_PASSWORD_TO_FIRST_AT_AT.exec(text)?.[0];
+  if (first === undefined || first === m[0] || !userinfoPasswordLiteral(first)) return null;
+  return { start: m.index, end: m.index + first.length };
+}
 
 /** Built-in recognizers auto-registered on every `NullPii` instance
  * unless the user passes `recognizers: 'none'` or supplies their own
@@ -467,7 +482,7 @@ export const DEFAULT_RECOGNIZERS: readonly Recognizer[] = [
     pattern: URL_USERINFO_PASSWORD_PATTERN,
     label: 'secret',
     confidence: 0.95,
-    validate: userinfoPasswordLiteral,
+    span: userinfoPasswordSpan,
   },
   // A base64 Docker registry config (`.dockerconfigjson` of a Kubernetes
   // secret, a CI variable holding `~/.docker/config.json`), which holds

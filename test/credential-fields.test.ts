@@ -212,6 +212,13 @@ describe('core:password-field and core:token-field', () => {
     }
   });
 
+  it('read a quoted value of more than 256 characters, escapes included, as an unquoted one', () => {
+    const head = ['Xy9Kq2', 'Lm'].join('');
+    const long = `${head}${'\\"'.repeat(200)}`;
+    expect(long.length).toBeGreaterThan(256);
+    expect(masked(`password: "${long}"`)).toEqual([`${head}\\`]);
+  });
+
   it('mask a quoted value whole, up to its closing quote, punctuation and escaped quotes included', () => {
     const punctuated = ['Fake', '&pw#', '3;x,y)z}', ']<>'].join('');
     const shortHead = ['ab', '&', 'cdefghij'].join('');
@@ -221,6 +228,12 @@ describe('core:password-field and core:token-field', () => {
       [`$config['smtp_pass'] = '${punctuated}';`, punctuated],
       [`const dbPassword = \`${shortHead}\`;`, shortHead],
       [`"client_secret": "${token}&x#1"`, `${token}&x#1`],
+      // When the whole quoted value is no credential, the part before the
+      // first character that ends an unquoted value still is.
+      [`{"password": "${'Tr0ub4dor'}&(3)x"}`, 'Tr0ub4dor'],
+      [`{'password': '${'S3cure!pass'},(old)'}`, 'S3cure!pass'],
+      [`"password": "${'Xy9kq2'};getx(1)"`, 'Xy9kq2'],
+      [`{"password": "${'Hunter22'}#x_here"}`, 'Hunter22'],
       // An escaped quote does not close the value.
       [`{"password":"Xy9Kq2\\"rest#zz"}`, 'Xy9Kq2\\"rest#zz'],
       [`password='Xy9\\'Kq2#z'`, "Xy9\\'Kq2#z"],
@@ -301,6 +314,11 @@ describe('core:password-field and core:token-field', () => {
       expect(masked(text), text).toEqual([]);
     }
     expect(masked(`mysql --password ${password} -u root`)).toEqual([password]);
+    // A quoted argument is a value, whatever it starts with.
+    const dashedPw = ['--hunter', '2-x'].join('');
+    expect(masked(`mysqldump --password "${dashedPw}" db`)).toEqual([dashedPw]);
+    const dashedTok = ['--abc123', 'def456ghi789'].join('');
+    expect(masked(`curl --token "${dashedTok}"`)).toEqual([dashedTok]);
     // A value that only starts with a dash is still a value.
     const dashed = ['-Xy9', 'secret', 'Q'].join('');
     expect(masked(`tool --password ${dashed}`)).toEqual([dashed]);

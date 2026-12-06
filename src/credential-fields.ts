@@ -53,6 +53,8 @@ const MAX_VALUE_CHARS = 256;
 /** Characters that end an unquoted value: blanks, quotes, and the
  * punctuation that ends a value in code and URLs. */
 const UNQUOTED_VALUE_CHARS = '[^\\s"\'`,;&#)}\\]<>]';
+/** An unquoted value at the start of a string. */
+const UNQUOTED_VALUE = new RegExp(`^${UNQUOTED_VALUE_CHARS}{1,${MAX_VALUE_CHARS}}`);
 /** A backslash and the character it escapes, such as `\"` in a JSON
  * string: inside a quoted value, an escaped quote does not close it.
  * A backslash cannot start a plain character, so each step of a value
@@ -68,7 +70,9 @@ const QUOTED_VALUES = [
 
 /** Regex source of a value written between `quote`s: every character up
  * to the closing one, blanks excepted (a quoted text with blanks is a
- * sentence or a message, and falls back to the unquoted reading). */
+ * sentence or a message, and falls back to the unquoted reading). The
+ * pattern counts an escape pair as one step; `fieldSpan` caps the value
+ * at {@link MAX_VALUE_CHARS} characters. */
 function quotedValueSource(quote: string, group: string): string {
   return `${quote}(?<${group}>(?:[^${quote}\\\\\\s]|${ESCAPED_CHAR}){1,${MAX_VALUE_CHARS}})${quote}`;
 }
@@ -185,9 +189,15 @@ export function isPathShaped(value: string): boolean {
  * such as `=` or `:`, or blanks between a `--flag` and an argument that
  * is not the next flag (`psql --password --username admin`: `--password`
  * takes no value there). */
-function separatesKeyAndValue(sep: string, rawKey: string, value: string): boolean {
+function separatesKeyAndValue(
+  sep: string,
+  rawKey: string,
+  value: string,
+  quoted: boolean,
+): boolean {
   if (sep.trim() !== '') return true;
-  return rawKey.startsWith(LONG_FLAG) && !NEXT_FLAG.test(value);
+  // A quoted argument is a value, whatever it starts with.
+  return rawKey.startsWith(LONG_FLAG) && (quoted || !NEXT_FLAG.test(value));
 }
 
 /** True when `value` is long enough, and varied enough, for a `kind` value. */
@@ -214,17 +224,48 @@ function fieldSpan(kind: CredentialValue, m: RegExpExecArray, text: string): Rec
   const sep = m.groups?.sep;
   const found = fieldValue(m);
   if (words === undefined || sep === undefined || found === null) return null;
-  const { value, closingQuote } = found;
   const rawKey = keyBefore(text, m.index, m.index + words.length);
   const key = rawKey.replace(FLAG_PREFIX, '');
-  if (!separatesKeyAndValue(sep, rawKey, value)) return null;
   if (credentialKeyValue(key) !== kind) return null;
+  const end = m.index + m[0].length - found.closingQuote;
+  const start = end - found.value.length;
+  const field = { kind, key, rawKey, sep };
+  // An escaped character takes two characters: a quoted value longer than
+  // MAX_VALUE_CHARS is read as an unquoted one.
+  const fits = found.value.length <= MAX_VALUE_CHARS;
+  const span = fits ? valueSpan(field, text, start, found.value) : null;
+  if (span !== null || found.closingQuote === 0) return span;
+  // The whole quoted value is no credential (`"Tr0ub4dor&(3)x"` reads as a
+  // call), or too long: read it as before 0.6.0, up to the first
+  // character that ends an unquoted value.
+  const before = UNQUOTED_VALUE.exec(text.slice(start, end));
+  return before === null ? null : valueSpan(field, text, start, before[0]);
+}
+
+/** A field's key as read: the kind of value it names, as written and
+ * without a flag's dashes, and the separator before the value. */
+interface FieldKey {
+  readonly kind: CredentialValue;
+  readonly key: string;
+  readonly rawKey: string;
+  readonly sep: string;
+}
+
+/** The span of `value`, at `start` after the key `field`, or `null`
+ * when it is no credential for that key. */
+function valueSpan(
+  field: FieldKey,
+  text: string,
+  start: number,
+  value: string,
+): RecognizerSpan | null {
+  const { kind, key, rawKey, sep } = field;
+  const quoted = isCharAt(text, start - 1, QUOTES);
+  if (!separatesKeyAndValue(sep, rawKey, value, quoted)) return null;
   if (!fitsValue(kind, value) || !isCredentialLiteral(value)) return null;
   if (endsInTokenOrSession(key) && ISO_TIMESTAMP.test(value)) return null;
-  const end = m.index + m[0].length - closingQuote;
-  const start = end - value.length;
   if (namesPasswordUiAction(key) && readsAsInterfaceValue(text, start, value)) return null;
-  return { start, end };
+  return { start, end: start + value.length };
 }
 
 /** Values of a flag or a state, any case: after an interface-action
@@ -393,9 +434,10 @@ export function symmetricKeyFieldSpan(m: RegExpExecArray, text: string): Recogni
   const named = keyWithWordBefore(text, keyEnd - rawKey.length, key);
   if (NOT_SECRET_KEY.test(named) || namesInterfaceTextOrPage(named)) return null;
   if (credentialKeyValue(key) !== null) return null;
-  if (!separatesKeyAndValue(sep, rawKey, value)) return null;
-  if (isNamedPath(value) || !isSymmetricKey(value)) return null;
   const end = m.index + m[0].length;
+  const quoted = isCharAt(text, end - value.length - 1, QUOTES);
+  if (!separatesKeyAndValue(sep, rawKey, value, quoted)) return null;
+  if (isNamedPath(value) || !isSymmetricKey(value)) return null;
   const prefix = value.startsWith(BASE64_PREFIX) ? BASE64_PREFIX.length : 0;
   return { start: end - value.length + prefix, end };
 }

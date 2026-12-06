@@ -11,8 +11,9 @@ import type { RecognizerSpan } from './types/index.js';
  *
  * A body line is a base64 run (RFC 7468 §3, RFC 4716 §3, RFC 4880 §6.2)
  * of at least {@link MIN_LINE_CHARS} characters. Only the line that ends
- * the body may be shorter: the one before the trailer, or one that ends
- * in `=` padding. Lines are separated by a newline, a literal `\n` (a key
+ * the body may be shorter: the one before the trailer, one that ends in
+ * `=` padding, or the piece of a line where the text cuts the block off
+ * (see {@link isCutOffPiece}). Lines are separated by a newline, a literal `\n` (a key
  * in a JSON string or an env file), or a single space (a key flattened
  * onto one line), the same separator throughout the block. Every line
  * has the indentation of the first one (a key in a YAML block scalar).
@@ -47,6 +48,9 @@ const HEADER_NAMES = [
 ];
 const HEADER_NAME_END = ': ';
 const PADDING = '=';
+const TRAILING_PADDING = /=+$/;
+/** Quotes that close a string holding a key (`"-----BEGIN …\\n…"`). */
+const STRING_QUOTES = '"\'`';
 /** Most `=` a base64 run ends in. */
 const MAX_PADDING = 2;
 
@@ -125,15 +129,16 @@ function walkForward(text: string, from: number, trailer: string): Walk | null {
     }
     headers = false;
     const run = text.slice(content, base64RunEnd(text, content));
-    const padded = run.endsWith('=');
-    const long = run.replace(/=+$/, '').length >= MIN_LINE_CHARS;
-    if (!long && !padded) break;
+    const padded = run.endsWith(PADDING);
+    const long = run.replace(TRAILING_PADDING, '').length >= MIN_LINE_CHARS;
+    const short = !long && !padded;
+    if (short && !(keyMaterial && isLastPiece(text, content, run, kind, trailer))) break;
     if (long) keyMaterial = true;
     if (NON_LETTER_BASE64.test(run)) sawKeyChar = true;
     pos = content + run.length;
     end = pos;
-    // Padding ends the body.
-    if (padded) break;
+    // Padding, or a short line, ends the body.
+    if (padded || short) break;
   }
   return {
     start: from,
@@ -168,19 +173,79 @@ function walkBackward(text: string, to: number, header: string): Walk | null {
     const runEnd = pos - sep;
     const runStart = base64RunStartBefore(text, runEnd, kind);
     const run = text.slice(runStart, runEnd);
-    const data = run.replace(/=+$/, '');
+    const data = run.replace(TRAILING_PADDING, '');
     const long = data.length >= MIN_LINE_CHARS;
-    // Only the line right before the trailer may be short or padded.
-    if (data.length === 0 || (!first && (!long || data.length !== run.length))) break;
+    // Only the line right before the trailer may be padded; it, and the
+    // first line of a block cut off before it, may be short.
+    if (data.length === 0 || (!first && data.length !== run.length)) break;
+    const short = !first && !long;
+    if (short && !(keyMaterial && isFirstPiece(text, runStart, run, depth, kind, header))) break;
     if (long) keyMaterial = true;
     if (NON_LETTER_BASE64.test(run)) sawKeyChar = true;
     start = runStart;
     first = false;
     if (runStart < depth.length || text.slice(runStart - depth.length, runStart) !== depth) break;
     pos = runStart - depth.length;
+    if (short) break;
   }
   const complete = text.endsWith(header, pos - separatorBefore(text, pos, kind));
   return { start, end: to, keyMaterial: keyMaterial && sawKeyChar, complete };
+}
+
+/**
+ * True when `run`, a base64 run shorter than a body line that starts at
+ * `from` after body lines, is the body's last line: the trailer follows
+ * it, or it is the piece of a line where the text cuts the block off
+ * (see {@link isCutOffPiece}) and ends its line.
+ */
+function isLastPiece(
+  text: string,
+  from: number,
+  run: string,
+  kind: Separator,
+  trailer: string,
+): boolean {
+  const end = from + run.length;
+  if (run.length === 0) return false;
+  if (trailerAt(text, end, kind, trailer)) return true;
+  const endsText = end === text.length;
+  const endsLine =
+    endsText || separatorAt(text, end, kind) > 0 || STRING_QUOTES.includes(text.charAt(end));
+  return endsLine && isCutOffPiece(run, endsText);
+}
+
+/**
+ * True when `run`, a base64 run shorter than a body line that starts at
+ * `start` before body lines indented by `depth`, is the body's first
+ * line: the header comes before it, or it is the piece of a line where
+ * the text starts inside the block (see {@link isCutOffPiece}) and
+ * starts its line.
+ */
+function isFirstPiece(
+  text: string,
+  start: number,
+  run: string,
+  depth: string,
+  kind: Separator,
+  header: string,
+): boolean {
+  const lineStart = text.endsWith(depth, start) ? start - depth.length : start;
+  if (start === 0 || lineStart === 0) return true;
+  const sep = separatorBefore(text, lineStart, kind);
+  const startsLine = sep > 0 || STRING_QUOTES.includes(text.charAt(start - 1));
+  if (sep > 0 && text.endsWith(header, lineStart - sep)) return true;
+  return startsLine && isCutOffPiece(run, false);
+}
+
+/**
+ * True when a short run next to body lines reads as the piece of a key
+ * line that a cut left: it touches the edge of the text, or holds a
+ * digit, `+` or `/` (a word such as `EOF` after a heredoc does not).
+ * Without this, up to {@link MIN_LINE_CHARS} − 1 characters of key were
+ * left in clear.
+ */
+function isCutOffPiece(run: string, atTextEdge: boolean): boolean {
+  return atTextEdge || NON_LETTER_BASE64.test(run);
 }
 
 /** Which separator follows a BEGIN marker at `i`, if any. */

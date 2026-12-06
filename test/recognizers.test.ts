@@ -378,6 +378,40 @@ describe('runRecognizers', () => {
       expect(run(`  "private_key": "${block}`)).toEqual([block]);
     });
 
+    it('masks the short piece of a line where the text cuts a PEM block off', async () => {
+      const run = await partial();
+      const head = pemMarker('BEGIN', 'PRIVATE KEY');
+      const foot = pemMarker('END', 'PRIVATE KEY');
+      // Trailer cut off: the last piece ends the text, or its line.
+      for (const piece of ['Q1w', 'QQQQQQQQQQQQQQQ', 'a+b/9']) {
+        const block = [head, pemLine, pemLine, piece].join('\n');
+        expect(run(block), piece).toEqual([block]);
+      }
+      const ended = [head, pemLine, 'Ab1/cd'].join('\n');
+      expect(run(`${ended}\n[log truncated]`)).toEqual([ended]);
+      const escaped = [head, pemLine, 'Q1w'].join('\\n');
+      expect(run(`{"key": "${escaped}"}`)).toEqual([escaped]);
+      // Header cut off: the first piece starts the text, or its line.
+      for (const piece of ['w9', 'QQQQQQQQQQQQQQQ', '+b/']) {
+        const block = [piece, pemLine, foot].join('\n');
+        expect(run(block), piece).toEqual([block]);
+      }
+      const indented = ['  Ab1', `  ${pemLine}`, `  ${foot}`].join('\n');
+      expect(run(`key: |\n${indented}`)).toEqual([indented.trimStart()]);
+    });
+
+    it('leaves a word or a date next to a cut-off PEM block readable', async () => {
+      const run = await partial();
+      const head = pemMarker('BEGIN', 'PRIVATE KEY');
+      const foot = pemMarker('END', 'PRIVATE KEY');
+      const body = [head, pemLine, pemLine].join('\n');
+      expect(run(`${body}\nEOF\n`)).toEqual([body]);
+      expect(run(`${body}\n2024-01-01 10:00 next`)).toEqual([body]);
+      const tail = [pemLine, foot].join('\n');
+      expect(run(`Build OK\nDone\n${tail}`)).toEqual([tail]);
+      expect(run(`at 10:00:01\n${tail}`)).toEqual([tail]);
+    });
+
     it('walks an indented block, its encryption headers and an armor blank line', async () => {
       const run = await partial();
       const encrypted = [

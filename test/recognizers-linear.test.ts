@@ -99,6 +99,8 @@ describe('the partial PEM walk runs in linear time', () => {
   for (const [name, unit] of [
     ['headers', `${marker('BEGIN', 'PRIVATE KEY')}\n`],
     ['headers and lines', `${marker('BEGIN', 'PRIVATE KEY')}\n${line}\n`],
+    ['headers, lines and short pieces', `${marker('BEGIN', 'PRIVATE KEY')}\n${line}\nQ1\n`],
+    ['short pieces, lines and trailers', `Q1\n${line}\n${marker('END', 'PRIVATE KEY')}\n`],
     ['headers and spaced lines', `${marker('BEGIN', 'PRIVATE KEY')} ${line} `],
     ['headers and escaped lines', `${marker('BEGIN', 'PRIVATE KEY')}\\n${line}`],
     ['encryption headers', `${marker('BEGIN', 'RSA PRIVATE KEY')}\nProc-Type: 4,ENCRYPTED\n`],

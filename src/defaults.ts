@@ -82,6 +82,38 @@ export const DEFAULT_MODEL_SHA256: Readonly<Record<string, string>> = {
   'tokenizer_config.json': 'c12b7b3bab6cd638f70b203daf1438bf7fedbeab4728a1e155728af9a5a55687',
 };
 
+/** The lookbehind of `core:url-userinfo-password`: a scheme, `://`, and
+ * a user name up to its `:`. The name stops at `?` and `#`, which end an
+ * authority. */
+const USERINFO_BEFORE_PASSWORD =
+  '(?<=\\b[A-Za-z][A-Za-z0-9+.\\-]{1,30}:\\/\\/[^\\s:/?#@"\'<>{}]{0,128}:)';
+/** A backslash that does not open a literal `\n` or `\r`: a password may
+ * hold one, but never runs across an escaped line break. */
+const NOT_ESCAPED_BREAK = '\\\\(?![rn])';
+/** A host as a URL writes it (a name, an IPv4 or a bracketed IPv6) with
+ * its port, then what ends an authority or a list of URLs: `/`, `?`,
+ * `#`, a blank, a quote, a backslash (a literal `\n`), `,`, `;` or the
+ * end. */
+const USERINFO_HOST =
+  '@(?:[A-Za-z0-9][A-Za-z0-9._-]{0,252}|\\[[0-9A-Fa-f:.]{2,45}\\])(?::\\d{1,5})?(?=[\\s/?#"\'<>{}\\\\,;]|$)';
+/** A host and the start of its query (`host?to=`): after an `@`, the
+ * end of a userinfo, never inside a password. */
+const USERINFO_HOST_THEN_QUERY = '[A-Za-z0-9][A-Za-z0-9._-]{0,252}(?::\\d{1,5})?\\?[\\w.%-]{0,64}=';
+/** The password, first reading: up to the last `@` followed by a host,
+ * across `@`, `?` and `#` (`p@ss#1@db`) but not `,`, `;`, a line break
+ * or a host and its query, so it never takes a host and what follows it
+ * (`pw@db,user=bob@corp.example`, `pw@db?to=a@b.example`). */
+const USERINFO_PASSWORD_TO_HOST = `(?:[^\\s/"'<>{}\\\\,;@]|@(?!${USERINFO_HOST_THEN_QUERY})|${NOT_ESCAPED_BREAK}){1,256}(?=${USERINFO_HOST})`;
+/** The password, second reading when the first finds no such host: up
+ * to the first `@`, as before (`p,ss@db`). */
+const USERINFO_PASSWORD_TO_FIRST_AT = `(?:[^\\s/@"'<>{}\\\\]|${NOT_ESCAPED_BREAK}){1,256}(?=@[A-Za-z0-9\\[])`;
+/** Pattern of `core:url-userinfo-password`. Every quantifier is bounded,
+ * and a password starts only after the first `:` of a userinfo. */
+const URL_USERINFO_PASSWORD_PATTERN = new RegExp(
+  `${USERINFO_BEFORE_PASSWORD}(?:${USERINFO_PASSWORD_TO_HOST}|${USERINFO_PASSWORD_TO_FIRST_AT})`,
+  'g',
+);
+
 /** Built-in recognizers auto-registered on every `NullPii` instance
  * unless the user passes `recognizers: 'none'` or supplies their own
  * array via config.
@@ -420,15 +452,13 @@ export const DEFAULT_RECOGNIZERS: readonly Recognizer[] = [
   // the password only, so the rest of the URL stays readable. A
   // reference, a mask or a stand-in (`${DB_PASSWORD}`, `%(password)s`,
   // `****`, `password`, `changeme`) is left alone. `core:url` covers
-  // http(s) URLs whole. The password runs to the first `@` after which a
-  // host runs to the end of the authority (`/`, `?`, `#`, a blank or the
-  // end), so an unencoded `@`, `?` or `#` in it (`app:p@ss#1@db`) is
-  // masked with it, and an `@` in a query after the host
-  // (`u:pw@host?to=a@b`) is not taken for the userinfo's.
+  // http(s) URLs whole. The password runs to the last `@` followed by a
+  // host and the end of the authority, so an unencoded `@`, `?` or `#`
+  // in it (`app:p@ss#1@db`) is masked with it, and an `@` after the host
+  // (`u:pw@host?to=a@b`, `u:pw@db,user=bob@corp`) is not taken for it.
   {
     id: 'core:url-userinfo-password',
-    pattern:
-      /(?<=\b[A-Za-z][A-Za-z0-9+.\-]{1,30}:\/\/[^\s:/?#@"'<>{}]{0,128}:)[^\s/"'<>{}]{1,256}?(?=@[A-Za-z0-9\[][^\s/?#@"'<>{}]{0,255}(?:[\s/?#"'<>{}]|$))/g,
+    pattern: URL_USERINFO_PASSWORD_PATTERN,
     label: 'secret',
     confidence: 0.95,
     validate: userinfoPasswordLiteral,

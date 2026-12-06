@@ -528,6 +528,8 @@ describe('runRecognizers', () => {
       expect(run(`mysql://root:${question}@localhost/db`)).toEqual([question]);
       expect(run(`redis://:${both}@cache:6379`)).toEqual([both]);
       expect(run(`postgres://u:${hash}@db.example?to=ops@team.example`)).toEqual([hash]);
+      const amp = ['p', '@', 'ss#word9'].join('');
+      expect(run(`postgres://u:${amp}@db.example/x`)).toEqual([amp]);
       for (const url of [
         'https://host.example/p?email=a@b.example',
         'https://host.example:8080?email=a@b.example',
@@ -536,6 +538,23 @@ describe('runRecognizers', () => {
       ]) {
         expect(run(url), url).toEqual([]);
       }
+    });
+
+    it('ends a userinfo password at a host and what ends an authority, however far the text runs', async () => {
+      const run = await only('core:url-userinfo-password');
+      const pw = ['s3cret', 'Pw9'].join('');
+      expect(run(`redis://:${pw}@cache:6379,${'a'.repeat(260)}`)).toEqual([pw]);
+      const env = `REDIS=redis://:${pw}@cache:6379${'\\nKEY_AAAA=valuevaluevalue'.repeat(14)}\\nEND`;
+      expect(run(env)).toEqual([pw]);
+      expect(run(`postgres://u:${pw}@db,user=bob@corp.example end`)).toEqual([pw]);
+      expect(run(`"env":"DB=postgres://u:${pw}@db\\nADMIN=ops@corp.example\\nX=1"`)).toEqual([pw]);
+      expect(run(`postgres://u:${pw}@host.example?to=a@b.example`)).toEqual([pw]);
+      expect(run(`postgres://u:${pw}@[::1]:5432/app`)).toEqual([pw]);
+      // With no host after any @ in reach, the first @ ends it, as before.
+      const comma = ['p,ss', 'Word9'].join('');
+      expect(run(`postgres://u:${comma}@db`)).toEqual([comma]);
+      // Never across an escaped line break.
+      expect(run(`postgres://u:${pw}\\nX=a@b.example`)).toEqual([]);
     });
 
     it('leaves a userinfo password that is a reference or a mask readable', async () => {

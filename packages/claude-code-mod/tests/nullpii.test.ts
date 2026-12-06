@@ -307,8 +307,8 @@ function fakeSidecar(
       return respond(200, {
         status: 'ok',
         sessions: 1,
-        gatewayVersion: '0.5.4',
-        nullpiiVersion: '0.5.4',
+        gatewayVersion: '0.6.0',
+        nullpiiVersion: '0.6.0',
         backend: 'cpu',
         model: { revision: MODEL_REVISION, filesPinned: true },
         policy: policyView(),
@@ -583,7 +583,7 @@ test('an idle sidecar of an older release is stopped, and the pinned release is 
   await start($);
   expect(sidecar.calls).toContain('POST /v1/sidecar/shutdown');
   expect(spawned.length).toBe(1);
-  expect(spawned[0]).toContain('@lbroth/nullpii-gateway@0.5.4');
+  expect(spawned[0]).toContain('@lbroth/nullpii-gateway@0.6.0');
 });
 
 test('an older sidecar with a session open is left running', async ($, on) => {
@@ -619,7 +619,7 @@ test('an older sidecar with no shutdown route is left to the doctor', async ($, 
 
 test('a sidecar of the pinned release is never stopped', async ($, on) => {
   const { sidecar, spawned } = startAgainst($, on, {
-    gatewayVersion: '0.5.4',
+    gatewayVersion: '0.6.0',
     sessions: 0,
     features: CAN_SHUTDOWN,
   });
@@ -690,7 +690,7 @@ test('an older sidecar that says it is closing but stays up gets no session: the
   expect(starting.text).toContain('starting nullpii-gateway');
   // The old one ends; the pinned one takes the address and is ready.
   sidecar.state.refuseSession = undefined;
-  sidecar.state.status = { gatewayVersion: '0.5.4', sessions: 0, features: CAN_SHUTDOWN };
+  sidecar.state.status = { gatewayVersion: '0.6.0', sessions: 0, features: CAN_SHUTDOWN };
   sidecar.state.startup = { phase: 'ready' };
   await pollUntil(clock, () => statusOn($));
   expect(sidecar.statuses).toContain(201);
@@ -967,7 +967,7 @@ test(
     // Held, not sent: the older sidecar would have masked it.
     expect(sent).toEqual([]);
     sidecar.state.down = false;
-    sidecar.state.status = { gatewayVersion: '0.5.4', sessions: 0, features: CAN_SHUTDOWN };
+    sidecar.state.status = { gatewayVersion: '0.6.0', sessions: 0, features: CAN_SHUTDOWN };
     sidecar.state.startup = { phase: 'ready' };
     await clock.advance(5_000);
     const out = await pending;
@@ -2274,7 +2274,7 @@ test('/pii doctor passes every check without showing a token, path or personal v
 
   expect(lines).toHaveLength(8);
   expect(lines[0]).toContain('PASS Sidecar and token proof');
-  expect(lines[1]).toContain('PASS Gateway and nullpii versions: 0.5.4 (pinned)');
+  expect(lines[1]).toContain('PASS Gateway and nullpii versions: 0.6.0 (pinned)');
   expect(lines[2]).toBe(`PASS Model: revision ${MODEL_REVISION}; default files have SHA-256 pins`);
   expect(lines[3]).toBe('PASS Backend: cpu');
   expect(lines[4]).toBe('PASS Token: set (value not shown)');
@@ -2300,7 +2300,7 @@ test('/pii doctor fails unsafe version, model, backend and policy metadata with 
   const answer = await $.command.run(typed('pii', 'doctor'));
 
   expect(answer.text).toContain(
-    'FAIL Gateway and nullpii versions: gateway 0.0.0, nullpii 9.9.9; pinned 0.5.4. Fix:',
+    'FAIL Gateway and nullpii versions: gateway 0.0.0, nullpii 9.9.9; pinned 0.6.0. Fix:',
   );
   expect(answer.text).toContain('FAIL Model:');
   expect(answer.text).toContain('FAIL Backend:');
@@ -3756,9 +3756,9 @@ test('with no sidecar answering, the mod starts nullpii-gateway for the session'
   expect(spawned[0]?.cwd).toBe('/');
   expect(spawned[0]?.argv).toEqual(
     expect.arrayContaining([
-      'nullpii@0.5.4',
+      'nullpii@0.6.0',
       'onnxruntime-node@1.30.0',
-      '@lbroth/nullpii-gateway@0.5.4',
+      '@lbroth/nullpii-gateway@0.6.0',
     ]),
   );
   expect(spawned[0]?.env).toMatchObject({
@@ -4822,7 +4822,7 @@ test(
     const { sidecar, opts, clock, spawned, sent } = await lostMidSession($, on);
     const pending = $.prompt.submit({ text: 'Mail John', wait: false, origin: COMPOSER });
     await pollUntil(clock, () => spawned.length === 1);
-    expect(spawned[0]).toContain('@lbroth/nullpii-gateway@0.5.4');
+    expect(spawned[0]).toContain('@lbroth/nullpii-gateway@0.6.0');
     expect(await piiStatus($)).toContain('starting nullpii-gateway');
     expect(sent).toEqual([]);
     comesUp(sidecar, opts);

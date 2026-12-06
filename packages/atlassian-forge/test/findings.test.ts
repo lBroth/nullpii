@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from 'vitest';
-import { fieldFindings, labelName, maskWithFindings } from '../src/findings.js';
+import {
+  addCounts,
+  fieldFindings,
+  labelName,
+  maskText,
+  maskWithFindings,
+  placeholderCounts,
+  placeholders,
+} from '../src/findings.js';
 
 const TEXT = 'Call Mario Rossi at mario@acme.io';
 
@@ -50,5 +58,36 @@ describe('stored findings', () => {
   it('name labels as a reader sees them', () => {
     expect(labelName('private_driver_license')).toBe('DRIVER_LICENSE');
     expect(labelName('secret')).toBe('SECRET');
+  });
+});
+
+describe('placeholders', () => {
+  it('merge overlapping findings, so no part of either stays readable', () => {
+    const text = 'key sk-live-abcdef0123 end';
+    const spans = placeholders([
+      { label: 'secret', start: 4, end: 15 },
+      { label: 'private_person', start: 10, end: 22 },
+      { label: 'private_email', start: 0, end: 0 },
+    ]);
+    expect(spans).toEqual([{ start: 4, end: 22, with: '[SECRET]' }]);
+    expect(
+      maskText(text, [
+        { label: 'secret', start: 4, end: 15 },
+        { label: 'private_person', start: 10, end: 22 },
+      ]),
+    ).toBe('key [SECRET] end');
+  });
+
+  it('count by label name, and add up', () => {
+    const counts = placeholderCounts(
+      placeholders([
+        { label: 'private_person', start: 0, end: 1 },
+        { label: 'private_person', start: 2, end: 3 },
+        { label: 'secret', start: 4, end: 5 },
+      ]),
+    );
+    expect(counts).toEqual({ PERSON: 2, SECRET: 1 });
+    expect(addCounts({ PERSON: 1, EMAIL: 1 }, counts)).toEqual({ PERSON: 3, EMAIL: 1, SECRET: 1 });
+    expect(addCounts(undefined, counts)).toEqual(counts);
   });
 });

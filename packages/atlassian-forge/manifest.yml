@@ -1,4 +1,5 @@
-# nullpii for Jira: finds personal data and secrets in issues, inside Atlassian.
+# nullpii for Jira: finds personal data and secrets in issues, inside Atlassian,
+# and replaces them in the issue with placeholders.
 # Build the upload directory first: npm run package -- <model dir>
 modules:
   trigger:
@@ -69,6 +70,8 @@ permissions:
   scopes:
     - read:jira-work
     - write:jira-work
+    # Secret storage (kvs.setSecret) for the originals the app replaced.
+    - storage:app
 app:
   id: ari:cloud:ecosystem::app/fc8dce1e-baaa-4fb9-9ae7-703569380e01
   runtime:

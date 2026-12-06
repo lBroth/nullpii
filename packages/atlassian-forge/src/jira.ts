@@ -1,26 +1,104 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The Jira calls the app makes, as the app: read an issue's text fields, read
-// and write the findings property.
+// The Jira calls the app makes. As the app: read and rewrite an issue's text
+// fields, read and write the findings property. As the user: check a
+// permission of the user calling the panel.
 
-import { asApp, route } from '@forge/api';
+import { asApp, asUser, route } from '@forge/api';
 import { type AdfNode, adfToText } from './adf.js';
 import { FINDINGS_PROPERTY, type IssueFindings, type ScannedField } from './findings.js';
 
 export type IssueText = Readonly<Record<ScannedField, string>>;
 
-export async function readIssueText(issueKey: string): Promise<IssueText> {
+/** The text fields of an issue as Jira stores them. */
+export interface Issue {
+  readonly id: string;
+  readonly summary: string;
+  readonly description: AdfNode | null;
+}
+
+interface IssueJson {
+  readonly id: string;
+  readonly fields: { readonly summary?: string | null; readonly description?: AdfNode | null };
+}
+
+function toIssue(json: IssueJson): Issue {
+  return {
+    id: json.id,
+    summary: json.fields.summary ?? '',
+    description: json.fields.description ?? null,
+  };
+}
+
+/** The text of the fields the app scans, as {@link adfToText} reads it. */
+export function issueText(issue: Issue): IssueText {
+  return { summary: issue.summary, description: adfToText(issue.description) };
+}
+
+export async function readIssue(issueKey: string): Promise<Issue> {
   const res = await asApp().requestJira(
     route`/rest/api/3/issue/${issueKey}?fields=summary,description`,
   );
   if (!res.ok) throw new Error(`Jira GET issue ${issueKey}: ${res.status}`);
-  const issue = (await res.json()) as {
-    fields: { summary?: string | null; description?: AdfNode | null };
+  return toIssue((await res.json()) as IssueJson);
+}
+
+export async function readIssueText(issueKey: string): Promise<IssueText> {
+  return issueText(await readIssue(issueKey));
+}
+
+const NO_CONTENT = 204;
+
+/** The fields an edit sets. */
+export interface IssueEdit {
+  readonly summary?: string;
+  readonly description?: AdfNode;
+}
+
+/** The result of {@link editIssue}: Jira's status, and the issue as it stands
+ * after the edit when Jira accepted it. */
+export interface EditResult {
+  readonly status: number;
+  readonly issue: Issue | null;
+}
+
+/** Sets `fields` on the issue, as the app, and returns the issue as Jira
+ * stored it. With `notify: false` asks Jira not to email the watchers, which
+ * Jira grants only to a caller that administers the project or Jira. */
+export async function editIssue(
+  issueKey: string,
+  fields: IssueEdit,
+  notify: boolean,
+): Promise<EditResult> {
+  const path = notify
+    ? route`/rest/api/3/issue/${issueKey}?returnIssue=true`
+    : route`/rest/api/3/issue/${issueKey}?notifyUsers=false&returnIssue=true`;
+  const res = await asApp().requestJira(path, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fields }),
+  });
+  if (!res.ok) return { status: res.status, issue: null };
+  // Without a body (204), the issue is read back.
+  if (res.status === NO_CONTENT) return { status: res.status, issue: await readIssue(issueKey) };
+  return { status: res.status, issue: toIssue((await res.json()) as IssueJson) };
+}
+
+/** The project permission that lets a user see the originals. */
+const ADMINISTER_PROJECTS = 'ADMINISTER_PROJECTS';
+
+/** Whether the user calling the function (the one in its context) may
+ * administer the project the issue is in. Asked as that user: Jira answers
+ * for the caller, who cannot pass someone else's id. */
+export async function userAdministersProject(issueKey: string): Promise<boolean> {
+  const res = await asUser().requestJira(
+    route`/rest/api/3/mypermissions?issueKey=${issueKey}&permissions=${ADMINISTER_PROJECTS}`,
+  );
+  if (!res.ok) throw new Error(`Jira GET mypermissions for ${issueKey}: ${res.status}`);
+  const body = (await res.json()) as {
+    permissions?: Record<string, { havePermission?: boolean } | undefined>;
   };
-  return {
-    summary: issue.fields.summary ?? '',
-    description: adfToText(issue.fields.description),
-  };
+  return body.permissions?.[ADMINISTER_PROJECTS]?.havePermission === true;
 }
 
 export async function readFindings(issueKey: string): Promise<IssueFindings | null> {

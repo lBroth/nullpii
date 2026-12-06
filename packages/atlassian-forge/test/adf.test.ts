@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from 'vitest';
-import { type AdfNode, adfToText } from '../src/adf.js';
+import { type AdfNode, type Replacement, adfToText, redactAdf } from '../src/adf.js';
+import { placeholders, replaceSpans } from '../src/findings.js';
 
 const p = (...content: AdfNode[]): AdfNode => ({ type: 'paragraph', content });
 const t = (text: string): AdfNode => ({ type: 'text', text });
@@ -60,5 +61,116 @@ describe('adfToText', () => {
   it('gives an empty string for a missing field', () => {
     expect(adfToText(null)).toBe('');
     expect(adfToText(undefined)).toBe('');
+  });
+});
+
+const doc = (...content: AdfNode[]): AdfNode => ({ type: 'doc', version: 1, content }) as AdfNode;
+const bold = (text: string): AdfNode => ({ type: 'text', text, marks: [{ type: 'strong' }] });
+const person = (start: number, end: number) =>
+  placeholders([{ label: 'private_person', start, end }]);
+
+/** The spans at `words` in the flat text of `d`, as `[PERSON]`. */
+function spansOf(d: AdfNode, ...words: string[]): Replacement[] {
+  const text = adfToText(d);
+  return placeholders(
+    words.map((w) => {
+      const start = text.indexOf(w);
+      if (start < 0) throw new Error(`no ${w}`);
+      return { label: 'private_person' as const, start, end: start + w.length };
+    }),
+  );
+}
+
+describe('redactAdf', () => {
+  it('replaces a span inside one text node', () => {
+    const d = doc(p(t('Call Mario Rossi now')));
+    const out = redactAdf(d, spansOf(d, 'Mario Rossi'));
+    expect(out.doc).toEqual(doc(p(t('Call [PERSON] now'))));
+    expect(out.applied).toHaveLength(1);
+    expect(out.incomplete).toBe(false);
+  });
+
+  it('puts a span over several nodes in the first one, marks kept', () => {
+    const d = doc(p(t('Call Mario '), bold('Rossi'), t(' now')));
+    const out = redactAdf(d, spansOf(d, 'Mario Rossi'));
+    // `Rossi` alone filled its node, which goes: ADF has no empty text.
+    expect(out.doc).toEqual(doc(p(t('Call [PERSON]'), t(' now'))));
+  });
+
+  it('keeps the marks of a node it edits', () => {
+    const d = doc(p(t('Call '), bold('Mario Rossi now')));
+    expect(redactAdf(d, spansOf(d, 'Mario Rossi')).doc).toEqual(
+      doc(p(t('Call '), bold('[PERSON] now'))),
+    );
+  });
+
+  it('replaces several spans in one node', () => {
+    const d = doc(p(t('Mario Rossi and Anna Bianchi met')));
+    const out = redactAdf(d, spansOf(d, 'Mario Rossi', 'Anna Bianchi'));
+    expect(out.doc).toEqual(doc(p(t('[PERSON] and [PERSON] met'))));
+    expect(out.applied).toHaveLength(2);
+  });
+
+  it('keeps hard breaks and paragraph ends inside a span', () => {
+    const d = doc(p(t('Mario'), { type: 'hardBreak' }, t('Rossi wrote')), p(t('Anna'), t(' too')));
+    expect(adfToText(d)).toBe('Mario\nRossi wrote\nAnna too');
+    // `Mario\nRossi` over a hard break, `wrote\nAnna` over a paragraph end.
+    const out = redactAdf(d, [...person(0, 11), ...person(12, 22)]);
+    expect(out.doc).toEqual(
+      doc(p(t('[PERSON]'), { type: 'hardBreak' }, t(' [PERSON]')), p(t(' too'))),
+    );
+    expect(out.applied).toHaveLength(2);
+    expect(out.incomplete).toBe(false);
+  });
+
+  it('gives the same text as masking the flat text, for spans in text nodes', () => {
+    const d = doc(
+      p(t('ring Mario '), bold('Rossi on +39 333'), t(' 123 4567')),
+      { type: 'bulletList', content: [{ type: 'listItem', content: [p(t('mail a@b.it'))] }] },
+      { type: 'codeBlock', content: [t('TOKEN=abc123')] },
+    );
+    const spans = spansOf(d, 'Mario Rossi', '+39 333 123 4567', 'a@b.it', 'abc123');
+    expect(adfToText(redactAdf(d, spans).doc)).toBe(replaceSpans(adfToText(d), spans));
+  });
+
+  it('leaves mentions, cards and emoji as they are, and says so', () => {
+    const mention: AdfNode = { type: 'mention', attrs: { id: 'x', text: '@Mario Rossi' } };
+    const card: AdfNode = { type: 'inlineCard', attrs: { url: 'https://acme.io/u/mario' } };
+    const d = doc(p(t('ask '), mention, t(' at '), card));
+    const out = redactAdf(d, spansOf(d, 'Mario Rossi'));
+    expect(out.doc).toBe(d);
+    expect(out.applied).toEqual([]);
+    expect(out.incomplete).toBe(true);
+  });
+
+  it('edits the text part of a span that runs into a mention, and says the rest is left', () => {
+    const mention: AdfNode = { type: 'mention', attrs: { id: 'x', text: '@Anna' } };
+    const d = doc(p(t('Mario Rossi'), mention));
+    const out = redactAdf(d, person(0, 14));
+    expect(out.doc).toEqual(doc(p(t('[PERSON]'), mention)));
+    expect(out.incomplete).toBe(true);
+  });
+
+  it('drops the link of a node it edits: the address may hold what it replaced', () => {
+    const link = { type: 'link', attrs: { href: 'mailto:mario@acme.io' } };
+    const d = doc(p({ type: 'text', text: 'mario@acme.io', marks: [link, { type: 'em' }] }));
+    const out = redactAdf(d, spansOf(d, 'mario@acme.io'));
+    expect(out.doc).toEqual(doc(p({ type: 'text', text: '[PERSON]', marks: [{ type: 'em' }] })));
+    expect(JSON.stringify(out.doc)).not.toContain('mario');
+  });
+
+  it('returns the same document when there is nothing to replace', () => {
+    const d = doc(p(t('nothing here')));
+    const out = redactAdf(d, []);
+    expect(out.doc).toBe(d);
+    expect(out.applied).toEqual([]);
+    expect(out.incomplete).toBe(false);
+  });
+
+  it('does not change the document it is given', () => {
+    const d = doc(p(t('Call Mario Rossi')));
+    const before = JSON.stringify(d);
+    redactAdf(d, spansOf(d, 'Mario Rossi'));
+    expect(JSON.stringify(d)).toBe(before);
   });
 });

@@ -725,6 +725,8 @@ describe('runRecognizers', () => {
         expect(compressed(arn), arn).toEqual([]);
       }
       expect(full('arn:aws:svc:region:1:2:3:4:5:6:7:8')).toEqual([]);
+      // Not a partition: read as before.
+      expect(compressed('arn:awsx:iam::cafe::1')).toEqual(['::cafe']);
       // Loopback, link-local and documentation addresses still match the
       // pattern (a later filter leaves them readable, as before).
       const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');

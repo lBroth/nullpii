@@ -7,10 +7,11 @@ import type { RecognizerSpan } from './types/index.js';
 const MAX_ARN_PREFIX_CHARS = 96;
 
 /** The end of an AWS ARN's prefix (`arn:aws:iam::123456789012:`,
- * `arn:aws:s3::`, `arn:aws:`): its empty region and account leave `::`
+ * `arn:aws:s3::`, `arn:aws:`), its partition `aws`, `aws-cn`,
+ * `aws-us-gov` or `aws-iso-b`: its empty region and account leave `::`
  * runs, and service names such as `ec2` are hex, which read as a
  * compressed IPv6 address. */
-const ARN_PREFIX_END = /\barn:aws[a-z-]{0,10}(?::[a-z0-9-]{0,32}){0,3}:?$/;
+const ARN_PREFIX_END = /\barn:aws(?:-[a-z]{1,4}){0,2}(?::[a-z0-9-]{0,32}){0,3}:?$/;
 
 /**
  * `Recognizer.span` hook of the IPv6 recognizers: the match, or `null`

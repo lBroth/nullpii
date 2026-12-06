@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { AWS_PARTITION } from './arn-context.js';
 import {
   type CredentialValue,
   credentialKeySource,
@@ -128,13 +129,23 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * credential (a birth date), and stays masked. */
 const ISO_TIMESTAMP =
   /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d{1,9})?)?)?(?:Z|[+-]\d{2}:?\d{2})?$/;
-/** The name of a secret in a secret manager, which says where a secret
- * lives, not what it is: Google Secret Manager's
- * `projects/<p>/secrets/<name>[/versions/<v>]` and an AWS ARN, all its
- * parts there (`arn:<partition>:<service>:<region>:<account>:<resource>`),
- * so a value that only starts like one is still a secret. */
-const SECRET_RESOURCE_NAME =
-  /^projects\/[\w.-]+\/secrets\/[\w.-]+(?:\/versions\/[\w.-]+)?$|^arn:aws[\w-]*:[a-z0-9-]+:[a-z0-9-]*:(?:\d{12})?:./;
+/** The name of a secret in Google Secret Manager,
+ * `projects/<p>/secrets/<name>[/versions/<v>]`: where a secret lives,
+ * not what it is. */
+const GOOGLE_SECRET_NAME = /^projects\/[\w.-]+\/secrets\/[\w.-]+(?:\/versions\/[\w.-]+)?$/;
+/** An AWS region, and the account an ARN names. */
+const AWS_REGION = '[a-z]{2}(?:-[a-z]+){1,2}-\\d';
+const AWS_ACCOUNT = '\\d{12}';
+/** An AWS ARN with all its parts, where a resource lives, not what it
+ * is: a real partition, a service, a real region or none (a global
+ * service such as IAM), a 12-digit account and a resource
+ * (`arn:aws:secretsmanager:us-east-1:123456789012:secret:db-AbCdEf`), or
+ * an S3 bucket, which has neither region nor account
+ * (`arn:aws:s3:::backups/db`). A value that only starts like one
+ * (`arn:aws:x:y::Hunter2`) is still a secret. */
+const AWS_ARN = new RegExp(
+  `^arn:${AWS_PARTITION}:(?:s3:::[\\w.-]{3,63}(?:/\\S*)?|[a-z0-9-]{2,32}:(?:${AWS_REGION})?:${AWS_ACCOUNT}:[\\w./:+=@,*-]+)$`,
+);
 const LETTER = /[A-Za-z]/;
 const DIGIT = /\d/;
 /** Characters a key is written with. */
@@ -147,7 +158,7 @@ export function isCredentialLiteral(value: string): boolean {
   if (DOTTED_REFERENCE.test(value) || SUBSCRIPT.test(value) || URL_SCHEME.test(value)) return false;
   if (ENV_LOOKUP.test(value) || ENV_NAME.test(value) || isCredentialVariable(value)) return false;
   if (isStandInValue(value) || UUID.test(value)) return false;
-  if (SECRET_RESOURCE_NAME.test(value)) return false;
+  if (GOOGLE_SECRET_NAME.test(value) || AWS_ARN.test(value)) return false;
   return !isPathShaped(value);
 }
 

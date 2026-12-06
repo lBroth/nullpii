@@ -439,6 +439,22 @@ describe('core:password-field and core:token-field', () => {
     }
     const fakeArn = ['arn:aws:x:', 'Fake', 'Passw0rd99'].join('');
     expect(masked(`secret: ${fakeArn}`)).toEqual([fakeArn]);
+    // Only an ARN with all its parts: a real partition, a service, a real
+    // region or none, a 12-digit account (none only for S3), a resource.
+    for (const parts of [
+      ['arn:aws:x:y::', 'Hunter2', 'Secret'],
+      ['arn:aws-x:ab::123456789012:', 'Xy9Kq2', 'Lm12'],
+      ['arn:aws:secretsmanager:us-east-1:12345:', 'Hunter2', 'Secret'],
+    ]) {
+      const value = parts.join('');
+      expect(masked(`password: ${value}`), value).toEqual([value]);
+    }
+    for (const value of [
+      'arn:aws:iam::123456789012:role/x',
+      'arn:aws-us-gov:secretsmanager:us-gov-west-1:123456789012:secret:db-Ab12',
+    ]) {
+      expect(masked(`secret: ${value}`), value).toEqual([]);
+    }
   });
 
   it('leave keys that are not a credential, and values on the next line, readable', () => {

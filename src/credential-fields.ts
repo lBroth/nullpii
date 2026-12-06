@@ -112,7 +112,9 @@ const PATH_SEGMENT = /^(?:[a-z0-9_.-]+|[A-Z][a-z0-9_.-]*|[A-Z0-9_.-]+)$/;
 /** A UUID, any version. */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** An ISO 8601 date or timestamp (`2024-01-01`, `2024-01-01T10:00:00Z`):
- * when a session started or a token expires, not the credential. */
+ * after a token or session key, when a session started or a token
+ * expires, not the credential. After a password key it can be one (a
+ * birth date), and stays masked. */
 const ISO_TIMESTAMP =
   /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d{1,9})?)?)?(?:Z|[+-]\d{2}:?\d{2})?$/;
 /** The name of a secret in a secret manager, which says where a secret
@@ -128,13 +130,13 @@ const DIGIT = /\d/;
 const KEY_CHAR = /[A-Za-z0-9_.-]/;
 
 /** True when `value` is a literal, not a reference, call, placeholder,
- * type, path, URL, UUID, timestamp or secret manager name. */
+ * type, path, URL, UUID or secret manager name. */
 export function isCredentialLiteral(value: string): boolean {
   if (NOT_LITERAL_START.test(value) || value.includes('(')) return false;
   if (DOTTED_REFERENCE.test(value) || SUBSCRIPT.test(value) || URL_SCHEME.test(value)) return false;
   if (ENV_LOOKUP.test(value) || ENV_NAME.test(value) || isCredentialVariable(value)) return false;
   if (isStandInValue(value) || UUID.test(value)) return false;
-  if (ISO_TIMESTAMP.test(value) || SECRET_RESOURCE_NAME.test(value)) return false;
+  if (SECRET_RESOURCE_NAME.test(value)) return false;
   return !isPathShaped(value);
 }
 
@@ -166,9 +168,11 @@ function separatesKeyAndValue(sep: string, rawKey: string, value: string): boole
   return rawKey.startsWith(LONG_FLAG) && !value.startsWith(FLAG_START);
 }
 
-/** True when `value` is long enough, and varied enough, for a `kind` value. */
+/** True when `value` is long enough, and varied enough, for a `kind`
+ * value, and a token is not a timestamp. */
 function fitsValue(kind: CredentialValue, value: string): boolean {
   if (kind === 'password') return value.length >= MIN_PASSWORD_CHARS;
+  if (ISO_TIMESTAMP.test(value)) return false;
   return value.length >= MIN_TOKEN_CHARS && LETTER.test(value) && DIGIT.test(value);
 }
 

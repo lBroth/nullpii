@@ -5,6 +5,8 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-06
+
 ### Added
 
 - Core: a recognizer can turn a match into the span to mask, or drop it, with an optional `span(match, text)` hook (type `RecognizerSpan`): for a value only its context identifies, or a format a linear regex cannot bound, such as a PEM block cut off before its trailer. It runs after `validate` and must take time linear in the text it reads.

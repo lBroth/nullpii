@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// A caller scans a stretch of blanks of its own, so the scan stays linear.
 const BLANK = /\s/;
 
-/** True when only whitespace follows `i`. */
+/** True when only whitespace follows `i`; linear, as each caller scans only its own blanks. */
 export function onlyBlanksAfter(text: string, i: number): boolean {
   let j = i;
   while (j < text.length && BLANK.test(text.charAt(j))) j++;
   return j === text.length;
 }
 
-/** True when only whitespace precedes `i`. */
+/** True when only whitespace precedes `i`; linear, as each caller scans only its own blanks. */
 export function onlyBlanksBefore(text: string, i: number): boolean {
   let j = i;
   while (j > 0 && BLANK.test(text.charAt(j - 1))) j--;

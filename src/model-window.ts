@@ -3,10 +3,11 @@
 import type { OrtBackend } from './backend/backend.js';
 import { forEachWindow } from './chunking.js';
 import { TextTooLongError } from './errors.js';
-import { type DecodedSpan, decodeGlinerLogits } from './gliner-decoder.js';
+import { decodeGlinerLogits } from './gliner-decoder.js';
 import { buildSpanCandidates } from './gliner-spans.js';
 import { DEFAULT_MAX_SPAN_WIDTH, type GlinerTokenizer } from './gliner-tokenizer.js';
 import type { Interval } from './iou.js';
+import type { ScoredSpan } from './types/scored-span.js';
 
 /** The lowest score a candidate of a label must reach to be decoded. */
 export type LabelCut = (label: string) => number;
@@ -23,7 +24,7 @@ export interface ModelPass {
 
 export interface PassResult {
   /** One list per cut, in the order of `cuts`. */
-  readonly spans: readonly DecodedSpan[][];
+  readonly spans: readonly ScoredSpan[][];
   /** Words too long, alone, for any window. */
   readonly unscanned: readonly Interval[];
   readonly windows: number;
@@ -31,7 +32,7 @@ export interface PassResult {
 
 /** Run the model over `text` window by window; spans carry offsets into `text`. */
 export async function runModelPass(text: string, pass: ModelPass): Promise<PassResult> {
-  const spans: DecodedSpan[][] = pass.cuts.map(() => []);
+  const spans: ScoredSpan[][] = pass.cuts.map(() => []);
   const walk = await forEachWindow(text, async ({ text: chunk, offset }) => {
     const enc = await pass.tokenizer.encode(chunk, pass.labels);
     if (pass.strictMaxLength !== undefined && enc.truncated) {

@@ -7,6 +7,7 @@ import type { ScannedField } from './findings.js';
 
 /** The fields just before one redaction. */
 export interface OriginalsRecord {
+  /** When the redaction was made (ISO 8601). */
   readonly at: string;
   readonly fields: {
     readonly summary?: string;
@@ -49,9 +50,11 @@ export function withRecord(
     while (size(list) > MAX_ORIGINALS_BYTES) list.shift();
     return list;
   }
+  // Rare: as text, a description overflows only when JSON escapes much of it (`\u0001` is 6 bytes).
   return null;
 }
 
+/** The issue's stored originals, oldest first; empty when none. */
 export async function readOriginals(issueId: string): Promise<OriginalsRecord[]> {
   const stored = await kvs.getSecret<StoredOriginals>(originalsKey(issueId));
   return stored === undefined ? [] : [...stored.records];
@@ -66,15 +69,18 @@ export async function writeOriginals(
   else await kvs.setSecret(originalsKey(issueId), { records } satisfies StoredOriginals);
 }
 
+/** Deletes the issue's originals. */
 export async function deleteOriginals(issueId: string): Promise<void> {
   await kvs.deleteSecret(originalsKey(issueId));
 }
 
+/** A record as the panel shows it: every field as plain text. */
 export type OriginalsText = {
   readonly at: string;
   readonly fields: Readonly<Partial<Record<ScannedField, string>>>;
 };
 
+/** A record with its description as plain text, for the panel. */
 export function originalsText(record: OriginalsRecord): OriginalsText {
   const { summary, description } = record.fields;
   return {

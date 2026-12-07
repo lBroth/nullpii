@@ -6,7 +6,7 @@ import type { PiiCategory } from './labels.js';
 export interface Recognizer {
   /** Stable id, for debugging and opt-out. */
   readonly id: string;
-  /** Needs the `g` flag; the full match is the span. */
+  /** The full match is the span, unless `span` says otherwise. */
   readonly pattern: RegExp;
   /** The category of its matches. */
   readonly label: PiiCategory;

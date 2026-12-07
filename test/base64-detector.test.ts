@@ -26,7 +26,6 @@ describe('detectBase64Pii', () => {
   it.each([
     ['sk-ant-api03-aBcDeFgHiJkLmNoP01234567', 'secret'],
     ['order 4111111111111111 confirmed', 'account_number'],
-    // Detected whatever the model found there: cross-label dedupe reconciles later.
     ['verylonguser@really-cool-domain.example.com', 'private_email'],
     // Cyrillic а and е: the decoded UTF-8 is transliterated before matching.
     ['\u0430dmin@\u0435xample.com', 'private_email'],

@@ -5,14 +5,18 @@ import { createHash } from 'node:crypto';
 import type { Replacement } from './adf.js';
 import type { Finding } from './engine.js';
 
+/** The issue fields the app reads. */
 export const SCANNED_FIELDS = ['summary', 'description'] as const;
+/** One of {@link SCANNED_FIELDS}. */
 export type ScannedField = (typeof SCANNED_FIELDS)[number];
 
+/** The issue property the findings are stored in. */
 export const FINDINGS_PROPERTY = 'nullpii-findings';
 
 /** Keeps both fields well under the 32,768-character limit of a Jira issue property. */
 const MAX_FINDINGS_PER_FIELD = 300;
 
+/** One field's findings, compact: `[label, start, end]`. */
 export interface FieldFindings {
   /** SHA-256 of the scanned text: the offsets apply only while it matches. */
   readonly hash: string;
@@ -23,14 +27,17 @@ export interface FieldFindings {
   readonly redacted?: Readonly<Record<string, number>>;
 }
 
+/** The value of {@link FINDINGS_PROPERTY}. */
 export interface IssueFindings {
   /** The nullpii version that scanned. */
   readonly engine: string;
   readonly scannedAt: string;
+  /** When the app last replaced findings in the issue's text. */
   readonly redactedAt?: string;
   readonly fields: Readonly<Partial<Record<ScannedField, FieldFindings>>>;
 }
 
+/** The SHA-256 of a text, in hex. */
 export function textHash(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex');
 }
@@ -40,6 +47,7 @@ export function issueTextHash(text: Readonly<Record<ScannedField, string>>): str
   return textHash(JSON.stringify(SCANNED_FIELDS.map((f) => text[f])));
 }
 
+/** A field's findings in compact form, capped, with the hash of its text. */
 export function fieldFindings(text: string, findings: readonly Finding[]): FieldFindings {
   return {
     hash: textHash(text),

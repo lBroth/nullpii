@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { DecodedSpan } from '../src/gliner-decoder.js';
 import { NullPii } from '../src/nullpii.js';
+import type { ScoredSpan } from '../src/types/scored-span.js';
 
 // A span the score thresholds drop must not first silence, absorb or
 // outrank another span. The decoder is stubbed so each test controls
 // exactly what the model proposes.
 const model = vi.hoisted(() => ({
-  spans: [] as DecodedSpan[],
+  spans: [] as ScoredSpan[],
   /** The per-label cut the engine handed the decoder on each call, in order. */
   cuts: [] as ((label: string) => number)[],
 }));
@@ -38,14 +38,14 @@ vi.mock('../src/gliner-tokenizer.js', async () => {
 });
 
 vi.mock('../src/gliner-decoder.js', () => ({
-  decodeGlinerLogits: (...args: unknown[]): DecodedSpan[] => {
+  decodeGlinerLogits: (...args: unknown[]): ScoredSpan[] => {
     model.cuts.push(args[6] as (label: string) => number);
     return model.spans;
   },
 }));
 
 const MAC = '3c:22:fb:7a:10:4e';
-const at = (text: string, value: string, label: string, score: number): DecodedSpan => {
+const at = (text: string, value: string, label: string, score: number): ScoredSpan => {
   const start = text.indexOf(value);
   return { label, start, end: start + value.length, score };
 };

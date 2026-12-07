@@ -738,10 +738,9 @@ describe('runRecognizers', () => {
     });
   });
 
-  // Each pair: the bare value, which collides with order or id numbers, and
-  // the same value after its keyword.
-  describe('context-anchored identity recognizers', () => {
+  describe('identity, vehicle and location recognizers', () => {
     it.each([
+      // Without its keyword, each value collides with order or id numbers.
       ['core:passport-us-context', 'order A12345678 shipped'],
       ['core:passport-uk-context', 'order 123456789 received'],
       ['core:driver-license-ca-context', 'order D1234567 shipped'],

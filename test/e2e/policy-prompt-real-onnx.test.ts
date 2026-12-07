@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Real-ONNX regression tests for #92: a policy decides what is masked, not
+// Real-ONNX regression tests: a policy decides what is masked, not
 // which labels the model is prompted with. Turning categories off used to
 // shrink the prompt, which moved the model's scores: `secret` prompted alone
 // flagged the keys of built-in tool results, and an email with its category

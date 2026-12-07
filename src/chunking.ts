@@ -64,7 +64,8 @@ function nextAfterCut(cursor: number, seen: number, overlapWords: number): numbe
 /**
  * Walk `text` in overlapping word windows. `visit` returns how many leading
  * words the encoder kept; after a cut the next window restarts `overlapWords`
- * before the last kept word, so dense text (long tokens) never skips words.
+ * before the last kept word. Only a word longer than the budget alone is
+ * skipped (counted in `unscannedWords`).
  */
 export async function forEachWindow(
   text: string,

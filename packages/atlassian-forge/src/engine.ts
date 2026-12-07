@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { NullPii, type PiiSpan } from 'nullpii';
 import { wasmRuntime } from './runtime.js';
 
+/** A span found in a text: where and what, never its content. */
 export interface Finding {
   readonly label: PiiSpan['label'];
   readonly start: number;

@@ -11,15 +11,18 @@ interface ScanRequest {
   readonly issueId?: string;
 }
 
+/** One page of the issues the app noted in a deleted project. */
 export type ProjectPageRequest = {
   readonly forgetProject: string;
   /** 0 on the deletion, then one more per recheck of what the pass before kept. */
   readonly pass: number;
 };
 
+/** A check of one issue of a deleted project. */
 export type CheckRequest = {
   readonly forgetIssueId: string;
   readonly projectId: string;
+  /** The pass that queued the check. */
   readonly pass: number;
   /** Times Jira answered "not now" (429, 5xx). */
   readonly waits?: number;
@@ -27,6 +30,7 @@ export type CheckRequest = {
   readonly checks: number;
 };
 
+/** Any event on the app's queue. */
 export type QueueBody = ScanRequest | ProjectPageRequest | CheckRequest;
 
 /** The most events one push takes. */

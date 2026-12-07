@@ -22,7 +22,6 @@ import {
 } from './defaults.js';
 import { EngineDisposedError, ModelNotInitializedError } from './errors.js';
 import { resolveNonCoordinateGeolocation } from './geo-filter.js';
-import type { DecodedSpan } from './gliner-decoder.js';
 import { DEFAULT_MAX_SEQUENCE_LENGTH, GlinerTokenizer } from './gliner-tokenizer.js';
 import { dropModelIpv4Spans } from './ip-filter.js';
 import { logf } from './log.js';
@@ -382,7 +381,7 @@ export class NullPii {
     normalized: string,
     tokenizer: GlinerTokenizer,
     backend: OrtBackend,
-  ): Promise<{ spans: DecodedSpan[]; unscannedWords: number }> {
+  ): Promise<{ spans: ScoredSpan[]; unscannedWords: number }> {
     // Snapshot the policy: `updatePolicy` may run during the awaits below.
     const secretLabels = this.secretLabels;
     const decodeCut = this.decodeCut();
@@ -497,6 +496,7 @@ export class NullPii {
     this.backend = new OrtBackend(this.modelDir, {
       onnxFiles,
       // A download falls back only to the file it verified, never to another one in the cache.
+      // Else CPU precision first: a model fetched for CUDA may hold only fp16, which CPU runs too.
       cpuFallbackOnnxFiles: downloaded
         ? onnxFiles
         : [...new Set([...onnxCandidates(variant, 'cpu'), ...onnxFiles])],

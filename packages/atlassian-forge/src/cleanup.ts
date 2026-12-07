@@ -31,6 +31,7 @@ const MAX_WAITS = 10;
 /** A query lagging behind the notes just set aside would hand them out again. */
 const NEXT_PAGE_DELAY_SECONDS = 5;
 
+/** The part of a Jira issue event the app reads. */
 export interface IssueEvent {
   readonly eventType?: string;
   readonly issue?: {

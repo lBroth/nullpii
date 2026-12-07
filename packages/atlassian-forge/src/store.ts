@@ -10,7 +10,9 @@ import { type OriginalsRecord, deleteOriginals, writeOriginals } from './origina
 const stateKey = (issueId: string) => `nullpii-state:${issueId}`;
 const failedKey = (issueId: string) => `nullpii-failed:${issueId}`;
 const attemptsKey = (issueId: string) => `nullpii-attempts:${issueId}`;
+/** The key of an issue's scan lock. */
 export const lockKey = (issueId: string) => `nullpii-lock:${issueId}`;
+/** The key that marks an issue's scan as queued. */
 export const queuedKey = (issueId: string) => `nullpii-queued:${issueId}`;
 // Jira sends no issue events when a project is deleted: these notes are how its issues are found.
 const projectPrefix = (projectId: string) => `nullpii-in:${projectId}:`;
@@ -40,6 +42,7 @@ export async function readState(issueId: string): Promise<IssueFindings | null> 
   return (await kvs.get<IssueFindings>(stateKey(issueId))) ?? null;
 }
 
+/** Stores the findings the app trusts (see {@link readState}). */
 export async function writeState(issueId: string, value: IssueFindings): Promise<void> {
   await kvs.set(stateKey(issueId), value);
 }
@@ -60,6 +63,7 @@ export async function acquire(key: string, seconds: number): Promise<string | nu
     const held = await kvs.get<Hold>(key);
     if (held === undefined) throw err;
     // Forge may serve a key up to 48 h past its TTL: the expiry in the value is what counts.
+    // https://developer.atlassian.com/platform/forge/runtime-reference/storage-api-basic-api/
     if (held.until > Date.now()) return null;
     const swapped = await kvs.set<Hold>(key, hold, {
       keyPolicy: 'OVERRIDE',
@@ -68,9 +72,8 @@ export async function acquire(key: string, seconds: number): Promise<string | nu
     });
     const previous = swapped?.value;
     if (previous === undefined || previous.token === held.token) return hold.token;
-    // Lost the takeover. Writing the winner's hold back could block the key after it finished.
-    // So the key can be free while the winner runs: the queue's per-issue concurrency key is
-    // what keeps scans one at a time.
+    // Lost the takeover: writing the winner's hold back could block the key after it finished.
+    // The key may be free while the winner runs; the queue's concurrency key keeps scans serial.
     await release(key, hold.token);
     return null;
   }
@@ -82,6 +85,7 @@ export async function release(key: string, token: string): Promise<void> {
   if (held?.token === token) await kvs.delete(key);
 }
 
+/** Clears an issue's queued mark: its scan ran, or was given up. */
 export async function clearQueued(issueId: string): Promise<void> {
   await kvs.delete(queuedKey(issueId));
 }
@@ -94,15 +98,18 @@ interface Failure {
   readonly at: string;
 }
 
+/** Why the app last gave up on the issue, or `null`. */
 export async function readFailure(issueId: string): Promise<Failure | null> {
   return (await kvs.get<Failure>(failedKey(issueId))) ?? null;
 }
 
+/** Records giving up on the issue's text with `hash`, and why. */
 export async function writeFailure(issueId: string, reason: string, hash: string): Promise<void> {
   const failure: Failure = { reason, hash, at: new Date().toISOString() };
   await kvs.set(failedKey(issueId), failure);
 }
 
+/** Forgets the issue's last failure. */
 export async function clearFailure(issueId: string): Promise<void> {
   await kvs.delete(failedKey(issueId));
 }
@@ -120,6 +127,7 @@ export async function countAttempt(issueId: string, hash: string): Promise<numbe
   return count;
 }
 
+/** Resets the count of the issue's scan attempts. */
 export async function clearAttempts(issueId: string): Promise<void> {
   await kvs.delete(attemptsKey(issueId));
 }
@@ -171,6 +179,7 @@ export async function passPage(
     .where('key', WhereConditions.beginsWith(passPrefix(projectId, pass)))
     .limit(limit)
     .getMany<unknown>();
+  // The id ends the key; a kept note's value is the pass that kept it.
   return page.results.map(({ key }) => [key, key.slice(key.lastIndexOf(':') + 1)]);
 }
 
@@ -214,7 +223,8 @@ async function mark(key: string, recheck: boolean): Promise<void> {
   await kvs.set(key, value, { ttl: { value: TOMBSTONE_DAYS, unit: 'DAYS' } });
 }
 
-/** Forge may serve a key up to 48 h past its TTL: the expiry in the value counts. */
+/** Forge may serve a key up to 48 h past its TTL: the expiry in the value counts.
+ * https://developer.atlassian.com/platform/forge/runtime-reference/storage-api-basic-api/ */
 async function marked(key: string): Promise<boolean> {
   const value = await kvs.get<Tombstone>(key);
   return value !== undefined && value.until > Date.now();
@@ -222,8 +232,11 @@ async function marked(key: string): Promise<boolean> {
 
 /** Only Jira's delete events mark an issue or project deleted: a 404 may be a security level. */
 export const markIssueDeleted = (issueId: string) => mark(deletedKey(issueId), false);
+/** Whether the issue was marked deleted in the last {@link TOMBSTONE_DAYS} days. */
 export const isIssueDeleted = (issueId: string) => marked(deletedKey(issueId));
+/** Marks a project deleted; passes over its kept issues follow every few hours. */
 export const markProjectDeleted = (projectId: string) => mark(deletedProjectKey(projectId), true);
+/** Whether the project was marked deleted in the last {@link TOMBSTONE_DAYS} days. */
 export const isProjectDeleted = (projectId: string) => marked(deletedProjectKey(projectId));
 
 interface Pass {
@@ -231,7 +244,7 @@ interface Pass {
   readonly pass: number;
 }
 
-/** Starts the due passes over deleted projects' kept issues; returns how many started. */
+/** Starts due passes over deleted projects' kept issues until each mark expires; how many. */
 export async function startDuePasses(start: (pass: Pass) => Promise<void>): Promise<number> {
   let started = 0;
   const now = Date.now();
@@ -249,8 +262,7 @@ export async function startDuePasses(start: (pass: Pass) => Promise<void>): Prom
       const projectId = key.slice(DELETED_PROJECT_PREFIX.length);
       const last = value.pass ?? 0;
       const kept = (await passPage(projectId, last + 1, 1)).length > 0;
-      // No pass if the last kept nothing, yet the mark moves on: a late check may still keep an
-      // issue for next time. Past the mark's expiry, what is still kept stays.
+      // No pass if the last kept nothing, yet the mark moves on: a late check may keep one later.
       // Start before the mark moves on: a run stopped in between starts it again, harmlessly.
       if (kept) {
         await start({ projectId, pass: last + 1 });

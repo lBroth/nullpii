@@ -32,6 +32,7 @@ import { forgetIssue, isIssueDeleted, saveOriginals } from './store.js';
 
 type FieldMap<T> = { -readonly [F in ScannedField]: T };
 
+/** Every finding of every field of a scan. */
 export type Found = Readonly<Record<ScannedField, readonly Finding[]>>;
 
 /** Jira's summary limit, in UTF-16 units. */
@@ -202,7 +203,7 @@ async function writeOnce(
 }
 
 /** After a throw mid-edit: forget a deleted issue, restore the list if unchanged; keep the record
- * if it changed or cannot be read (it may hold the app's edit). The caller rethrows. */
+ * if it changed or cannot be read (it may hold the app's edit). */
 async function settleAfterError(
   issueKey: string,
   issue: Issue,

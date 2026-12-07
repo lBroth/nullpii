@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// F-18 · Real-ONNX end-to-end test. The bulk of the unit suite mocks
+// Real-ONNX end-to-end test. The bulk of the unit suite mocks
 // `OrtBackend` + `GlinerTokenizer` so CI stays ONNX-free; this
 // file is the opposite end of that contract — it loads the real
 // GLiNER model and asserts that representative fixtures produce
@@ -33,7 +33,7 @@ if (SKIP) {
   process.stderr.write(`[e2e] skipping real-ONNX suite: ${SKIP_REASON}\n`);
 }
 
-describe.skipIf(SKIP)('F-18 · real ONNX sanitize end-to-end', () => {
+describe.skipIf(SKIP)('real ONNX sanitize end-to-end', () => {
   let np: NullPii;
 
   beforeAll(async () => {

@@ -6,6 +6,7 @@ interface AdfMark {
   readonly attrs?: Readonly<Record<string, unknown>>;
 }
 
+/** An ADF node, as Jira returns it. */
 export interface AdfNode {
   readonly type: string;
   readonly text?: string;
@@ -173,6 +174,7 @@ function dropLinks(node: AdfNode, hrefs: ReadonlySet<string>): AdfNode {
   return out;
 }
 
+/** A span of the flat text to replace, and its replacement. */
 export interface Replacement {
   readonly start: number;
   readonly end: number;

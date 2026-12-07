@@ -5,8 +5,6 @@ import type { Word } from './gliner-tokenizer.js';
 import { iou } from './iou.js';
 import type { ScoredSpan } from './types/scored-span.js';
 
-export type DecodedSpan = ScoredSpan;
-
 const sigmoid = (x: number): number => {
   if (x >= 0) {
     const e = Math.exp(-x);
@@ -26,14 +24,14 @@ export function decodeGlinerLogits(
   words: readonly Word[],
   labels: readonly string[],
   minScore: (label: string) => number,
-): DecodedSpan[] {
+): ScoredSpan[] {
   if (labels.length !== numClasses) {
     throw new Error(
       `decodeGlinerLogits: labels.length=${labels.length} != numClasses=${numClasses}`,
     );
   }
 
-  const candidates: DecodedSpan[] = [];
+  const candidates: ScoredSpan[] = [];
 
   for (let startWord = 0; startWord < textLength; startWord++) {
     for (let widthOffset = 0; widthOffset < maxWidth; widthOffset++) {
@@ -69,12 +67,12 @@ const NMS_IOU_THRESHOLD = 0.4;
 
 /** A suppressed candidate's range is merged into its keeper, so none of its characters is left
  * unmasked (the rule of `dedupeOverlappingSpans`). */
-function greedyNms(spans: readonly DecodedSpan[]): DecodedSpan[] {
+function greedyNms(spans: readonly ScoredSpan[]): ScoredSpan[] {
   if (spans.length <= 1) return [...spans];
   const sortedByScore = [...spans].sort(
     (a, b) => b.score - a.score || a.start - b.start || a.end - b.end,
   );
-  const kept: DecodedSpan[] = [];
+  const kept: ScoredSpan[] = [];
   for (const cand of sortedByScore) {
     const i = kept.findIndex((k) => iou(cand, k) >= NMS_IOU_THRESHOLD);
     const keeper = kept[i];

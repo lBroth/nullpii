@@ -60,7 +60,7 @@ export interface NullPiiConfig {
   readonly interOpNumThreads?: number;
   /** Replaces the native ONNX Runtime and tokenizer. */
   readonly runtime?: RuntimeOverrides;
-  /** Timeout of the first model download. */
+  /** Timeout of the first model download, per file and per attempt. */
   readonly downloadTimeoutMs?: number;
   /** Default: the built-in pack. `'none'`: only what `addRecognizer` adds. A list replaces it. */
   readonly recognizers?: 'none' | readonly Recognizer[];

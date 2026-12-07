@@ -2,17 +2,17 @@
 
 import * as fc from 'fast-check';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { DecodedSpan } from '../src/gliner-decoder.js';
 import { NullPii } from '../src/nullpii.js';
 import { secretPassLabels, secretsSeenByFirstPass } from '../src/secret-pass.js';
 import type { NullPiiConfig } from '../src/types/index.js';
+import type { ScoredSpan } from '../src/types/scored-span.js';
 
 // The model is stubbed: each pass proposes the candidates `model.propose`
 // returns for its prompt, and the stub decoder keeps those that reach the
 // cut the engine hands it, as the real decoder does.
 const LONG_WORD_CHARS = vi.hoisted(() => 400);
 const model = vi.hoisted(() => ({
-  propose: (_labels: readonly string[]): DecodedSpan[] => [],
+  propose: (_labels: readonly string[]): ScoredSpan[] => [],
   prompts: [] as (readonly string[])[],
 }));
 
@@ -48,7 +48,7 @@ vi.mock('../src/gliner-tokenizer.js', async () => {
 });
 
 vi.mock('../src/gliner-decoder.js', () => ({
-  decodeGlinerLogits: (...args: unknown[]): DecodedSpan[] => {
+  decodeGlinerLogits: (...args: unknown[]): ScoredSpan[] => {
     const labels = args[5] as readonly string[];
     const cut = args[6] as (label: string) => number;
     return model.propose(labels).filter((s) => labels.includes(s.label) && s.score >= cut(s.label));
@@ -77,7 +77,7 @@ const SECRETS_ONLY = [
   'private_title',
 ] as const;
 
-const at = (text: string, value: string, label: string, score: number): DecodedSpan => {
+const at = (text: string, value: string, label: string, score: number): ScoredSpan => {
   const start = text.indexOf(value);
   if (start < 0) throw new Error(`${value} not in ${text}`);
   return { label, start, end: start + value.length, score };

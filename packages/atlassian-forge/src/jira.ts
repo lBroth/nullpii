@@ -5,6 +5,7 @@ import { asApp, asUser, route } from '@forge/api';
 import { type AdfNode, adfToText } from './adf.js';
 import { FINDINGS_PROPERTY, type IssueFindings, type ScannedField } from './findings.js';
 
+/** The scanned fields of an issue as plain text. */
 export type IssueText = Readonly<Record<ScannedField, string>>;
 
 const NOT_FOUND = 404;
@@ -14,6 +15,7 @@ export class JiraError extends Error {
   constructor(
     what: string,
     readonly status: number,
+    /** Seconds Jira asked the app to wait (`Retry-After`), when it did. */
     readonly retryAfter?: number,
   ) {
     super(`Jira ${what}: ${status}`);
@@ -27,6 +29,7 @@ function retryAfter(res: { readonly headers?: { get(name: string): string | null
   return Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
+/** An issue's text fields as Jira stores them, and where it is. */
 export interface Issue {
   readonly id: string;
   /** `''` if Jira did not say. */
@@ -58,6 +61,7 @@ export function issueText(issue: Issue): IssueText {
   return { summary: issue.summary, description: adfToText(issue.description) };
 }
 
+/** The issue by key or id; a 404 {@link JiraError} when there is none. */
 export async function readIssue(issueKey: string): Promise<Issue> {
   const issue = await readIssueIfAny(issueKey);
   if (issue === null) throw new JiraError(`GET issue ${issueKey}`, NOT_FOUND);
@@ -76,11 +80,13 @@ export async function readIssueIfAny(issueKey: string): Promise<Issue | null> {
 
 const NO_CONTENT = 204;
 
+/** The fields an edit sets. */
 export interface IssueEdit {
   readonly summary?: string;
   readonly description?: AdfNode;
 }
 
+/** Jira's status for an edit, and the issue after it when accepted. */
 export interface EditResult {
   readonly status: number;
   readonly issue: Issue | null;
@@ -123,6 +129,7 @@ export async function userHasPermission(
   return body.permissions?.[permission]?.havePermission === true;
 }
 
+/** Writes the findings to the issue's {@link FINDINGS_PROPERTY} property. */
 export async function writeFindings(issueKey: string, value: IssueFindings): Promise<void> {
   const res = await asApp().requestJira(
     route`/rest/api/3/issue/${issueKey}/properties/${FINDINGS_PROPERTY}`,

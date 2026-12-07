@@ -127,6 +127,7 @@ async function scanLocked(
   started: number,
   progress: Progress,
 ): Promise<void> {
+  // Read under the lock: no other scan of the issue edits it from here on.
   const issue = await readIssue(issueKey);
   const text = issueText(issue);
   progress.hash = issueTextHash(text);
@@ -163,6 +164,7 @@ async function scanLocked(
   const chars = SCANNED_FIELDS.reduce((n, f) => n + text[f].length, 0);
   const total = SCANNED_FIELDS.reduce((n, f) => n + found[f].length, 0);
   const rssMb = Math.round(process.memoryUsage().rss / 2 ** 20);
+  // Counts and sizes only: never the text or a finding.
   console.info(
     `scanned ${issueKey}: ${chars} chars, ${total} findings, ${Date.now() - started} ms, rss ${rssMb} MB`,
   );
@@ -311,6 +313,7 @@ async function queueOnce(issueKey: string, issueId: string): Promise<void> {
   try {
     await queueScan(issueKey, issueId);
   } catch (err) {
+    // Not queued: the next poll may try again.
     await release(queuedKey(issueId), token);
     throw err;
   }

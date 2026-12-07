@@ -25,8 +25,10 @@ export const PII_LABELS = [
   'secret',
 ] as const;
 
+/** Every label, `'O'` included. */
 export type PiiLabel = (typeof PII_LABELS)[number];
 
+/** The user-visible categories: every label but `'O'`. */
 export type PiiCategory = Exclude<PiiLabel, 'O'>;
 
 /** The labels the GLiNER base model was trained on. */

@@ -53,7 +53,8 @@ export class PiiVault {
 
   /**
    * Replace each span with a placeholder. Values earlier calls on the session masked are masked
-   * again as whole words, since the detector can miss one echoed back in a tool result.
+   * again as whole words, since the detector can miss one echoed back in a tool result. Values
+   * found in `text` itself are not searched for again.
    * @throws {SessionNotFoundError} if `sessionId` is unknown.
    */
   sanitize(text: string, spans: readonly PiiSpan[], sessionId: string): MaskResult {

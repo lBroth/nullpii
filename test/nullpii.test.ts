@@ -161,7 +161,7 @@ describe('NullPii e2e pipeline (mocked ONNX)', () => {
     const out = await n.sanitize('Send to alice@acme.io today.');
     const [first, secretPass] = prompt.passes;
     expect(first).toContain('private_date');
-    // Readable now, but still prompted: the default prompts it (#92).
+    // Readable now, but still prompted: the default prompts it.
     expect(first).toContain('private_email');
     // The secret pass prompts what the policy masks, and nothing else.
     expect(prompt.passes).toHaveLength(2);
@@ -195,7 +195,7 @@ describe('NullPii e2e pipeline (mocked ONNX)', () => {
     prompt.passes = [];
     const out = await n.sanitize('Send to alice@acme.io today.');
     // A category the default prompts stays in the prompt: the label set
-    // moves the model's scores (#92). One the default leaves out stays out.
+    // moves the model's scores. One the default leaves out stays out.
     const first = prompt.passes[0];
     expect(first).toContain('private_email');
     expect(first).not.toContain('private_occupation');

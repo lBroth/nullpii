@@ -61,7 +61,7 @@ describe('PiiVault.sanitize', () => {
     );
   });
 
-  it('reuses one placeholder for a value that recurs in the text (#50)', () => {
+  it('reuses one placeholder for a value that recurs in the text', () => {
     const { v, id, p } = session();
     const text = 'Mario saw Lucia, then Mario left.';
     const spans = [
@@ -76,7 +76,7 @@ describe('PiiVault.sanitize', () => {
     expect(v.restore(result.sanitized, id).restored).toBe(text);
   });
 
-  it('reuses the placeholder across calls in one session (#50)', () => {
+  it('reuses the placeholder across calls in one session', () => {
     const { v, id, p } = session();
     const first = v.sanitize('to Mario', [span('private_person', 3, 8, 'Mario')], id);
     const second = v.sanitize('Mario replied', [span('private_person', 0, 5, 'Mario')], id);

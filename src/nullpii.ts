@@ -111,11 +111,13 @@ export type InitProgress =
 
 /** Non-sensitive runtime facts for a local diagnostics endpoint. */
 export interface NullPiiDiagnostics {
+  /** The installed nullpii release. */
   readonly version: string;
   /** The loaded provider, or the configured choice before the model loads. */
   readonly backend: BackendName;
   /** The default pinned revision; a custom model directory has none. */
   readonly modelRevision: string | undefined;
+  /** Whether every default model file is verified against its pin. */
   readonly modelFilesPinned: boolean;
 }
 
@@ -307,6 +309,7 @@ export class NullPii {
     );
     // These relabels and drops run before any dedupe or recognizer deferral, so a recognizer
     // never defers to a span that is dropped later.
+    // A place name relabelled `private_address` before dedupe merges with the model's own address.
     const geoResolved = resolveNonCoordinateGeolocation(decodedRaw, normalized);
     const shaped = dropAssistantNameSpans(
       resolveUuidAccountNumbers(dropModelIpv4Spans(geoResolved, normalized), normalized),
@@ -447,7 +450,8 @@ export class NullPii {
     this.vault.destroySession(sessionId);
   }
 
-  /** Release the ONNX session and clear the vault, after running calls and any init settle. */
+  /** Release the ONNX session and clear the vault. New calls are refused at once; running calls
+   * and any init settle first. */
   async dispose(): Promise<void> {
     this.disposed = true;
     await Promise.allSettled([...this.inFlight, this.initPromise ?? Promise.resolve()]);

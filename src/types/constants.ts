@@ -3,6 +3,7 @@
 /** Subword tokens per forward pass, prompt included (`max_len` in `gliner_config.json`). */
 export const MAX_SEQUENCE_LENGTH = 384;
 
+/** Longest wait for the model download before it is aborted. */
 export const MODEL_DOWNLOAD_TIMEOUT_MS = 300_000;
 
 /** Hex chars of the session id in each placeholder, the only cross-session barrier in a process.

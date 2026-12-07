@@ -14,6 +14,7 @@ export class NullPiiError extends Error {
 /** A required model file is not on disk. */
 export class ModelNotFoundError extends NullPiiError {
   override readonly code = 'NULLPII_MODEL_NOT_FOUND';
+  /** @param path The absolute path checked. */
   constructor(path: string, options?: { cause?: unknown }) {
     super(`model artifact not found at: ${path}`, options);
   }
@@ -30,6 +31,11 @@ export class ModelNotInitializedError extends NullPiiError {
 /** A model window over the subword cap, with `strictLength: true`. */
 export class TextTooLongError extends NullPiiError {
   override readonly code = 'NULLPII_TEXT_TOO_LONG';
+  /**
+   * @param observed The input's length, in `unit`.
+   * @param limit The configured cap, in `unit`.
+   * @param unit What the lengths count, for the message.
+   */
   constructor(
     observed: number,
     limit: number,
@@ -59,6 +65,7 @@ export class InvalidPathError extends NullPiiError {
 /** An unknown key, a value of the wrong type or a malformed host. */
 export class InvalidConfigError extends NullPiiError {
   override readonly code = 'NULLPII_INVALID_CONFIG';
+  /** @param message What is wrong and where. */
   constructor(message: string, options?: { cause?: unknown }) {
     super(`invalid nullpii config: ${message}`, options);
   }
@@ -86,6 +93,10 @@ export class OrtNotInstalledError extends NullPiiError {
 /** A placeholder from another session, in `strict` restore mode. */
 export class SessionMismatchError extends NullPiiError {
   override readonly code = 'NULLPII_SESSION_MISMATCH';
+  /**
+   * @param expected The session prefix `restore()` was called with.
+   * @param found The prefix of the placeholder that did not match.
+   */
   constructor(expected: string, found: string, options?: { cause?: unknown }) {
     super(
       `placeholder session prefix mismatch — placeholder was minted by session ${found}, restore called with session ${expected}`,

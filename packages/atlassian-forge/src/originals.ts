@@ -19,7 +19,8 @@ interface StoredOriginals {
   readonly records: readonly OriginalsRecord[];
 }
 
-/** Secrets hold up to 128 KiB of JSON (storage-api-secret docs); room left for the encoding. */
+/** Secrets hold up to 128 KiB of JSON; room left for the encoding.
+ * https://developer.atlassian.com/platform/forge/runtime-reference/storage-api-secret/ */
 export const MAX_ORIGINALS_BYTES = 120 * 1024;
 
 /** By issue id: a key changes when the issue moves project. */

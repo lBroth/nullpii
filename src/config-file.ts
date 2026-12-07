@@ -21,11 +21,15 @@ export type CategoryMode = 'mask' | 'ask' | 'off';
 /** The masking policy shared by the library, CLI, gateway and mod. Unknown keys are errors, so a
  * typo never silently does nothing. */
 export interface NullPiiFileConfig {
+  /** As `NullPiiConfig.disabledCategories`. */
   readonly disabledCategories?: readonly PiiCategory[];
   /** Per-category overrides of `disabledCategories`. */
   readonly categories?: Readonly<Partial<Record<PiiCategory, CategoryMode>>>;
+  /** As `NullPiiConfig.categoryThresholds`, each in `[0, 1]`. */
   readonly categoryThresholds?: Readonly<Partial<Record<PiiCategory, number>>>;
+  /** As `NullPiiConfig.threshold`, in `[0, 1]`. */
   readonly threshold?: number;
+  /** As `NullPiiConfig.urlAllowlist`. */
   readonly urlAllowlist?: 'none' | UrlAllowlistConfig;
   /** Tools whose arguments get real values back. Default: `DEFAULT_RESTORE_TOOLS`. */
   readonly restoreTools?: readonly string[];

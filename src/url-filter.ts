@@ -117,6 +117,7 @@ function publicPrefixLength(
   let n: number;
   if (release === 'host' && !pathless) n = origin;
   else n = SEPARATOR_ONLY.test(rest) ? part.text.length : token.length;
+  // Any other PII touching the part keeps all of it masked, URL included.
   return touchesPii(part.start, part.end) ? 0 : n;
 }
 

@@ -28,6 +28,7 @@ export const SHARED_FILES: readonly string[] = [
   'tokenizer_config.json',
 ];
 
+/** A model repository on the Hugging Face Hub at one revision. */
 export interface ModelRef {
   /** Hugging Face `<org>/<repo>`. */
   readonly repo: string;
@@ -79,14 +80,19 @@ export function defaultCacheDir(): string {
   return join(root, CACHE_DIR_NAME, CACHE_MODELS_SUBDIR);
 }
 
+/** Options of `ModelManager.ensure`. */
 export interface EnsureOptions {
+  /** ONNX precision to fetch. Default `'auto'`. */
   readonly variant?: ModelVariant;
-  /** `'auto'` precision depends on it. */
+  /** The backend the model will run on; `'auto'` precision depends on it. */
   readonly backend?: BackendName;
+  /** Per-file download timeout. Default `MODEL_DOWNLOAD_TIMEOUT_MS`. */
   readonly timeoutMs?: number;
+  /** Default: the pinned `DEFAULT_MODEL`. */
   readonly model?: ModelRef;
   /** Fraction of the files done, 0 to 1. */
   readonly onProgress?: (progress: number) => void;
+  /** Bytes received so far of the file being downloaded, with its name. */
   readonly onBytes?: (file: string, received: number, total: number | undefined) => void;
 }
 

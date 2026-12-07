@@ -902,6 +902,7 @@ export const DEFAULT_URL_RELEASES: Readonly<Record<string, UrlRelease>> = {
 export const CONFIG_DIR_NAME = 'nullpii';
 export const CONFIG_FILE_NAME = 'config.json';
 
+/** Largest config file accepted: the policy is a few hundred bytes. */
 export const MAX_CONFIG_FILE_BYTES = 64 * 1024;
 
 /** Left readable by default: they identify no one alone and an agent needs them. Dates too, since

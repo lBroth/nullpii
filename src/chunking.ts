@@ -4,7 +4,8 @@ import { type Word, splitWords } from './gliner-tokenizer.js';
 import { type Interval, iou } from './iou.js';
 import type { ScoredSpan } from './types/scored-span.js';
 
-// The merged-LoRA ONNX graph crashes in ScatterND_1 at ~172-212 words depending on content.
+// The merged-LoRA ONNX graph crashes in ScatterND_1 at ~172-212 words depending on content;
+// 140 held across the bench.
 export const DEFAULT_MAX_WORDS_PER_CHUNK = 140;
 export const DEFAULT_WORD_OVERLAP = 30;
 

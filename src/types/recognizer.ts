@@ -4,9 +4,11 @@ import type { PiiCategory } from './labels.js';
 
 /** A regex pass after the model, for known formats it covers poorly. */
 export interface Recognizer {
+  /** Stable id, for debugging and opt-out. */
   readonly id: string;
   /** Needs the `g` flag; the full match is the span. */
   readonly pattern: RegExp;
+  /** The category of its matches. */
   readonly label: PiiCategory;
   /** In `[0, 1]`; the higher score wins on overlap. */
   readonly confidence: number;
@@ -18,6 +20,8 @@ export interface Recognizer {
 
 /** Half-open offsets into the scanned text. */
 export interface RecognizerSpan {
+  /** Inclusive start offset. */
   readonly start: number;
+  /** Exclusive end offset. */
   readonly end: number;
 }

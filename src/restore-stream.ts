@@ -8,6 +8,7 @@ import { PLACEHOLDER_REGEX } from './types/index.js';
 
 /** `PiiVault` or `NullPii`. */
 export interface RestoreCapable {
+  /** Put the session's values back in place of its placeholders. */
   restore(text: string, sessionId: string, options?: RestoreOptions): RestoreResult;
 }
 

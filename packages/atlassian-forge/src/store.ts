@@ -248,6 +248,8 @@ export async function startDuePasses(start: (pass: Pass) => Promise<void>): Prom
       const projectId = key.slice(DELETED_PROJECT_PREFIX.length);
       const last = value.pass ?? 0;
       const kept = (await passPage(projectId, last + 1, 1)).length > 0;
+      // No pass if the last kept nothing, yet the mark moves on: a late check may still keep an
+      // issue for next time. Past the mark's expiry, what is still kept stays.
       // Start before the mark moves on: a run stopped in between starts it again, harmlessly.
       if (kept) {
         await start({ projectId, pass: last + 1 });

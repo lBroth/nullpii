@@ -126,7 +126,7 @@ describe('texts longer than MAX_INPUT_CHARS', () => {
     expect(r.sanitized).not.toContain(EMAIL);
   });
 
-  it('leaves small input as before', async () => {
+  it('masks a small input unchanged', async () => {
     const r = await np.sanitize('Email me at a@acme.io.');
     expect(r.sanitized).not.toContain('a@acme.io');
   });

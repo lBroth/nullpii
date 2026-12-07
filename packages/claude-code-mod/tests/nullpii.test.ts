@@ -3797,7 +3797,6 @@ function stillStarting($, on) {
   const sidecar = fakeSidecar(opts);
   stubSession(on, sidecar, { NULLPII_SIDECAR_TOKEN: TOKEN });
   const clock = mock.clock(on);
-  // biome-ignore lint/correctness/useYield: a stand-in child that writes nothing.
   on('process.spawn', async function* () {
     // Still running: the test never lets its sidecar answer.
     await new Promise<never>(() => undefined);
@@ -4030,7 +4029,6 @@ function beforeStart($, on, opts: { down: boolean }) {
 test('the band walks the start-up phases, with the model download moving', async ($, on) => {
   const opts = { down: true };
   const { sidecar, clock } = beforeStart($, on, opts);
-  // biome-ignore lint/correctness/useYield: a stand-in child that runs on.
   on('process.spawn', async function* () {
     // Still running: its sidecar answers when the test flips the fake.
     await new Promise<never>(() => undefined);
@@ -4125,7 +4123,6 @@ test('the band walks the start-up phases, with the model download moving', async
 test('a warmup that fails says which phase it failed in, and prompts go the normal way', async ($, on) => {
   const opts = { down: true };
   const { sidecar, clock } = beforeStart($, on, opts);
-  // biome-ignore lint/correctness/useYield: a stand-in child that runs on.
   on('process.spawn', async function* () {
     await new Promise<never>(() => undefined);
   });
@@ -4157,7 +4154,6 @@ test('a warmup that fails says which phase it failed in, and prompts go the norm
 test('a start that never gets the model ready in time says which phase it was in', async ($, on) => {
   const opts = { down: true };
   const { sidecar, clock } = beforeStart($, on, opts);
-  // biome-ignore lint/correctness/useYield: a stand-in child that runs on.
   on('process.spawn', async function* () {
     await new Promise<never>(() => undefined);
   });
@@ -4196,7 +4192,6 @@ test('a start that never gets the model ready in time says which phase it was in
 test('a gateway with no start-up field to report counts as ready, and the session opens', async ($, on) => {
   const opts = { down: true };
   const { sidecar, clock } = beforeStart($, on, opts);
-  // biome-ignore lint/correctness/useYield: a stand-in child that runs on.
   on('process.spawn', async function* () {
     await new Promise<never>(() => undefined);
   });

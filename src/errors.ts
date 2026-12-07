@@ -11,6 +11,7 @@ export class NullPiiError extends Error {
   }
 }
 
+/** A required model file is not on disk. */
 export class ModelNotFoundError extends NullPiiError {
   override readonly code = 'NULLPII_MODEL_NOT_FOUND';
   constructor(path: string, options?: { cause?: unknown }) {
@@ -18,6 +19,7 @@ export class ModelNotFoundError extends NullPiiError {
   }
 }
 
+/** An inference before `init()` resolved. */
 export class ModelNotInitializedError extends NullPiiError {
   override readonly code = 'NULLPII_NOT_INITIALIZED';
   constructor(options?: { cause?: unknown }) {
@@ -38,6 +40,7 @@ export class TextTooLongError extends NullPiiError {
   }
 }
 
+/** `restore()` with an unknown or evicted session. */
 export class SessionNotFoundError extends NullPiiError {
   override readonly code = 'NULLPII_SESSION_NOT_FOUND';
   constructor(sessionId: string, options?: { cause?: unknown }) {
@@ -53,6 +56,7 @@ export class InvalidPathError extends NullPiiError {
   }
 }
 
+/** An unknown key, a value of the wrong type or a malformed host. */
 export class InvalidConfigError extends NullPiiError {
   override readonly code = 'NULLPII_INVALID_CONFIG';
   constructor(message: string, options?: { cause?: unknown }) {
@@ -60,6 +64,7 @@ export class InvalidConfigError extends NullPiiError {
   }
 }
 
+/** An engine used after `dispose()`. */
 export class EngineDisposedError extends NullPiiError {
   override readonly code = 'NULLPII_DISPOSED';
   constructor(options?: { cause?: unknown }) {
@@ -67,6 +72,7 @@ export class EngineDisposedError extends NullPiiError {
   }
 }
 
+/** `onnxruntime-node` is needed but not installed. */
 export class OrtNotInstalledError extends NullPiiError {
   override readonly code = 'NULLPII_ORT_NOT_INSTALLED';
   constructor(options?: { cause?: unknown }) {

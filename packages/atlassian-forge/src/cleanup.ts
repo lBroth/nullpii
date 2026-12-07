@@ -17,6 +17,7 @@ import {
   startDuePasses,
 } from './store.js';
 
+/** One push of checks (queue.ts PUSH_BATCH). */
 const PAGE_SIZE = 50;
 /** Jira may purge a deleted project's issues later: recheck every 15 min, up to 8 checks. */
 const RECHECK_SECONDS = 900;
@@ -86,6 +87,8 @@ export async function runProjectPage({ forgetProject: projectId, pass }: Project
   }
   // A later pass checks each issue only once more.
   const checks = pass > 0 ? MAX_CHECKS - 1 : 0;
+  // Queue the checks before setting notes aside: a run stopped in between must not leave notes
+  // no check concludes.
   await queueAll(page.map(([, id]) => ({ forgetIssueId: id, projectId, pass, checks })));
   for (const [key, id] of page) await startCheck(key, projectId, id);
   await queueAll([{ forgetProject: projectId, pass }], NEXT_PAGE_DELAY_SECONDS);

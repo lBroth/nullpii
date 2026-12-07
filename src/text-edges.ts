@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+// A caller scans a stretch of blanks of its own, so the scan stays linear.
 const BLANK = /\s/;
 
 /** True when only whitespace follows `i`. */

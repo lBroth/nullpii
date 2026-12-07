@@ -872,16 +872,18 @@ describe('the originals', () => {
   it('are refused to anyone else, without reading them', async () => {
     await scan();
     const read = vi.spyOn(jira.secrets, 'get');
+    const before = logs.length;
     expect(await callPanel('reveal')).toEqual({ allowed: false });
     expect(read).not.toHaveBeenCalled();
-    expect(logs.at(-1)).toBe('originals of SUP-1: refused, not a project admin');
+    expect(logs.slice(before)).toEqual(['originals of SUP-1: refused, not a project admin']);
   });
 
   it('are refused when the call has no user', async () => {
     await scan();
     jira.admin = true;
+    const before = logs.length;
     expect(await callPanel('reveal', null)).toEqual({ allowed: false });
-    expect(logs.at(-1)).toBe('originals of SUP-1: refused, no user in the call');
+    expect(logs.slice(before)).toEqual(['originals of SUP-1: refused, no user in the call']);
   });
 });
 

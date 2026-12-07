@@ -144,7 +144,8 @@ async function planWithRecords(
   return { plan: summaryOnly, records: fallback };
 }
 
-/** Saves the originals, then redacts the issue; `null` if nothing was replaced. */
+/** Saves the originals, then redacts the issue; `null` if nothing was replaced. The caller holds
+ * the issue's lock: this is a read-modify-write of the originals. */
 export async function redactIssue(
   issueKey: string,
   issue: Issue,
@@ -218,6 +219,7 @@ async function settleAfterError(
       await saveOriginals(issue.id, previous);
     }
   } catch (err) {
+    // Logged only: the caller rethrows the original error.
     const status = err instanceof JiraError ? ` (${err.status})` : '';
     console.info(`could not settle the originals of ${issueKey} after an error${status}`);
   }

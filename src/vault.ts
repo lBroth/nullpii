@@ -157,6 +157,7 @@ export class PiiVault {
     if (n > 0) logf(LOG_SCOPE, 'vault.cleared', { dropped: n });
   }
 
+  /** Active sessions; diagnostic only, never their contents. */
   get sessionCount(): number {
     return this.sessions.size;
   }

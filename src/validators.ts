@@ -372,6 +372,8 @@ function hasControlChar(s: string): boolean {
 
 /** `${DB_PASSWORD}`, `$PASS`, `%(password)s`. */
 const USERINFO_PASSWORD_REFERENCE = /^(?:\$|%\()/;
+/** A literal password in URL userinfo, not a reference or stand-in: what
+ * `core:url-userinfo-password` keeps. */
 export function userinfoPasswordLiteral(value: string): boolean {
   return !USERINFO_PASSWORD_REFERENCE.test(value) && !isStandInValue(value);
 }
@@ -379,6 +381,7 @@ export function userinfoPasswordLiteral(value: string): boolean {
 const ASCII_LETTER = /[A-Za-z]/;
 const DIGIT = /\d/;
 
+/** An ASCII letter and a digit: a token, not a word or a name. */
 export function hasLetterAndDigit(value: string): boolean {
   return ASCII_LETTER.test(value) && DIGIT.test(value);
 }

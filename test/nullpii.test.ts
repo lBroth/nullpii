@@ -206,7 +206,7 @@ describe('NullPii e2e pipeline (mocked ONNX)', () => {
     await n.dispose();
   });
 
-  it('placeholders embed the session prefix (A3)', async () => {
+  it('placeholders embed the session prefix', async () => {
     const n = engine();
     const out = await n.sanitize('Email: contact@acme.io');
     const sessionPrefix = out.sessionId.replace(/-/g, '').slice(0, 16).toLowerCase();
@@ -217,7 +217,7 @@ describe('NullPii e2e pipeline (mocked ONNX)', () => {
     await n.dispose();
   });
 
-  it('dispose clears the vault (A4)', async () => {
+  it('dispose clears the vault', async () => {
     const n = engine();
     const out = await n.sanitize('Mail: foo@acme.io');
     expect(n.restore(out.sanitized, out.sessionId).replacements).toBeGreaterThan(0);
@@ -225,7 +225,7 @@ describe('NullPii e2e pipeline (mocked ONNX)', () => {
     expect(() => n.restore(out.sanitized, out.sessionId)).toThrow(SessionNotFoundError);
   });
 
-  it('restoring with a foreign session id surfaces foreignPlaceholders, throws under strict (A3)', async () => {
+  it('restoring with a foreign session id surfaces foreignPlaceholders, throws under strict', async () => {
     const a = engine();
     const b = engine();
     const out = await a.sanitize('Reach me at bob@acme.io');

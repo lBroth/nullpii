@@ -28,6 +28,7 @@ const deletedKey = (issueId: string) => `nullpii-deleted:${issueId}`;
 const DELETED_PROJECT_PREFIX = 'nullpii-deleted-project:';
 const deletedProjectKey = (projectId: string) => `${DELETED_PROJECT_PREFIX}${projectId}`;
 
+/** Long past any scan or check that may still run on a deleted issue. */
 const TOMBSTONE_DAYS = 7;
 const TOMBSTONE_MS = TOMBSTONE_DAYS * 24 * 3600 * 1000;
 const RECHECK_EVERY_MS = 6 * 3600 * 1000;
@@ -68,6 +69,8 @@ export async function acquire(key: string, seconds: number): Promise<string | nu
     const previous = swapped?.value;
     if (previous === undefined || previous.token === held.token) return hold.token;
     // Lost the takeover. Writing the winner's hold back could block the key after it finished.
+    // So the key can be free while the winner runs: the queue's per-issue concurrency key is
+    // what keeps scans one at a time.
     await release(key, hold.token);
     return null;
   }

@@ -33,12 +33,14 @@ export interface RuntimeOverrides {
 export interface NullPiiConfig {
   /** A local model directory instead of the pinned download (air-gapped installs, tests). */
   readonly modelDir?: string;
+  /** Hardware backend. `'auto'` picks the best available. */
   readonly backend?: BackendName;
   /** Default `'auto'`: fp16 on CUDA when the model has it, else fp32. */
   readonly variant?: ModelVariant;
   /** Subword tokens per model window. Default 384 (`max_len` in `gliner_config.json`). */
   readonly maxSequenceLength?: number;
-  /** Throw `TextTooLongError` when a window exceeds `maxSequenceLength` instead of re-windowing. */
+  /** Throw `TextTooLongError` when a window exceeds `maxSequenceLength` instead of re-windowing.
+   * Default `false`. */
   readonly strictLength?: boolean;
   /** Score cut for both the model decode (default 0.05) and the final post-filter (default 0). */
   readonly threshold?: number;
@@ -50,8 +52,11 @@ export interface NullPiiConfig {
   readonly disabledCategories?: readonly PiiCategory[];
   /** `0` lets ONNX Runtime choose. */
   readonly intraOpNumThreads?: number;
+  /** Default `0`; rarely useful for span NER. */
   readonly interOpNumThreads?: number;
+  /** Replaces the native ONNX Runtime and tokenizer. */
   readonly runtime?: RuntimeOverrides;
+  /** Timeout of the first model download. */
   readonly downloadTimeoutMs?: number;
   /** Default: the built-in pack. `'none'`: only what `addRecognizer` adds. A list replaces it. */
   readonly recognizers?: 'none' | readonly Recognizer[];
@@ -68,6 +73,7 @@ export interface UrlAllowlistConfig {
   /** Merged over the built-in policy. A key is a lower-case host or `*.domain`; the most
    * specific key wins. */
   readonly hosts?: Readonly<Record<string, UrlRelease>>;
+  /** `true`: only `hosts`, without the built-in policy. Default `false`. */
   readonly replaceDefaults?: boolean;
 }
 

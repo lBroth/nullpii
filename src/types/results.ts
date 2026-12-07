@@ -21,14 +21,17 @@ export interface RestoreResult {
   /** Foreign and unknown placeholders are left literal. */
   readonly restored: string;
   readonly replacements: number;
+  /** `replacements`, per label. */
   readonly replacementsByLabel: Readonly<Partial<Record<PiiLabel, number>>>;
   /** This session's prefix but no vault entry: usually invented by the model. */
   readonly unknownPlaceholders: readonly string[];
+  /** Minted by another session. */
   readonly foreignPlaceholders: readonly string[];
 }
 
 export interface RestoreOptions {
-  /** Throw on the first foreign or unknown placeholder instead of listing them. */
+  /** Throw on the first foreign or unknown placeholder instead of listing them.
+   * Default `false`. */
   readonly strict?: boolean;
   /** Added to this call's log lines. */
   readonly traceId?: string;

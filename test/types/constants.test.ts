@@ -7,7 +7,7 @@ import {
   SESSION_PREFIX_LEN,
 } from '../../src/types/constants.js';
 
-// F-15: 16 hex chars = 64 bits of session entropy. Collision-free up to
+// 16 hex chars = 64 bits of session entropy. Collision-free up to
 // ~2^32 sessions (vs ~2^16 birthday with the prior 8-char / 32-bit prefix).
 const SESSION = 'abcd1234deadbeef';
 
@@ -66,7 +66,7 @@ describe('PLACEHOLDER_REGEX', () => {
     expect(re.test('{{PII_FOO_0_abcd1234}}')).toBe(false);
   });
 
-  it('SESSION_PREFIX_LEN is 16 (64-bit entropy, F-15)', () => {
+  it('SESSION_PREFIX_LEN is 16 (64-bit entropy)', () => {
     expect(SESSION_PREFIX_LEN).toBe(16);
   });
 });

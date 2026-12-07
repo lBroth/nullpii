@@ -214,6 +214,7 @@ async function mark(key: string, recheck: boolean): Promise<void> {
   await kvs.set(key, value, { ttl: { value: TOMBSTONE_DAYS, unit: 'DAYS' } });
 }
 
+/** Forge may serve a key up to 48 h past its TTL: the expiry in the value counts. */
 async function marked(key: string): Promise<boolean> {
   const value = await kvs.get<Tombstone>(key);
   return value !== undefined && value.until > Date.now();

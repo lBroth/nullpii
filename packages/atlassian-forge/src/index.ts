@@ -63,7 +63,8 @@ const PERMANENT_STATUSES: ReadonlySet<number> = new Set([400, 403]);
 const NOT_FOUND = 404;
 const PROJECT_FIELD = 'project';
 
-/** Notes the issue's project, then queues a scan when the summary or description changed. */
+/** Notes the issue's project, then queues a scan when the issue is created or its summary or
+ * description changed. */
 export async function onIssueEvent(event: IssueEvent): Promise<void> {
   const issueKey = event.issue?.key;
   const issueId = event.issue?.id;
@@ -281,6 +282,7 @@ export async function scanIssue(event: {
   }
 }
 
+/** One scanned field, as the issue panel shows it. */
 export interface PanelField {
   readonly field: ScannedField;
   /** Findings still in the text, per label name. */
@@ -289,14 +291,19 @@ export interface PanelField {
   readonly redacted: Readonly<Record<string, number>>;
   /** The current text with findings masked; `null` while a scan is due. */
   readonly masked: string | null;
+  /** More findings than the record holds, or a field an edit left unfinished: no mask. */
   readonly truncated: boolean;
 }
 
+/** What the issue panel shows. */
 export interface PanelState {
+  /** `failed`: the app gave up scanning the text as it stands. */
   readonly status: 'scanned' | 'scanning' | 'failed';
+  /** Why, as a code (`jira-403`, `stopped`, `error`), when `failed`. */
   readonly failure: string | null;
   readonly scannedAt: string | null;
   readonly redactedAt: string | null;
+  /** Secret storage holds originals of the issue (shown to project admins). */
   readonly hasOriginals: boolean;
   readonly fields: readonly PanelField[];
 }
@@ -404,6 +411,7 @@ resolver.define('rescan', async ({ context }) => {
   return { queued: true };
 });
 resolver.define('reveal', ({ context }) => reveal(context as IssueContext));
+/** The issue panel's resolver. */
 export const panel = resolver.getDefinitions();
 
 interface ActionPayload {

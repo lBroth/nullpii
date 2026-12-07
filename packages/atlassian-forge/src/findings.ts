@@ -139,7 +139,8 @@ export function addCounts(
   return out;
 }
 
-/** `text` masked from stored findings; `null` if the text changed or findings were truncated. */
+/** `text` masked from stored findings; `null` if the text changed or findings were truncated:
+ * a partial mask would leave the rest readable. */
 export function maskWithFindings(text: string, stored: FieldFindings): string | null {
   if (stored.truncated || textHash(text) !== stored.hash) return null;
   return maskText(

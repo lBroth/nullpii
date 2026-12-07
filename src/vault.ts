@@ -216,6 +216,7 @@ function mergeOverlappingSpans(text: string, spans: readonly PiiSpan[]): PiiSpan
     .map((s) => ({ ...s, start: Math.max(0, s.start), end: Math.min(text.length, s.end) }))
     .filter((s) => s.end > s.start)
     .sort((a, b) => a.start - b.start || b.end - a.end);
+  // `text` is re-sliced whenever offsets move: restore puts back `span.text`.
   const merged: PiiSpan[] = [];
   for (const span of clamped) {
     const last = merged[merged.length - 1];

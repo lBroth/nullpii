@@ -13,7 +13,7 @@ const CUT_SEARCH_FRACTION = 4;
 /**
  * Windows of at most `maxChars` that overlap by at least `overlap`, cut after a line break or
  * blank where possible. A run with no blank (a base64 blob) cut in the middle starts the next
- * window, so an encoded secret longer than `overlap` is not split either.
+ * window, so an encoded secret longer than `overlap` (up to half a window) is not split either.
  */
 export function segmentWindows(text: string, maxChars: number, overlap: number): Segment[] {
   if (!(overlap > 0 && overlap * CUT_SEARCH_FRACTION <= maxChars)) {

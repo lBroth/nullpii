@@ -53,7 +53,7 @@ const PARTIAL_POLICIES: ReadonlyArray<readonly [string, readonly PiiCategory[]]>
   ['licences readable', [...DEFAULT_DISABLED_CATEGORIES, 'private_driver_license']],
 ];
 
-describe.skipIf(SKIP)('#92 · the policy does not shrink the prompt (real ONNX)', () => {
+describe.skipIf(SKIP)('the policy does not shrink the prompt (real ONNX)', () => {
   let np: NullPii;
 
   beforeAll(async () => {

@@ -44,7 +44,7 @@ const HTML_ENTITY_MAX_LEN = 12;
 /** Undo adversarial encodings (spaced-out PII, `%XX`, HTML entities, zero-width chars, NFKC,
  * transliteration) with a map back to the original offsets. */
 export function normalizeForDetection(text: string): NormalizeResult {
-  // Past the cap the despace regex turns quadratic: a DoS vector.
+  // The despace regex and per-char loops are quadratic on adversarial input: past the cap, skip.
   if (text.length > MAX_INPUT_CHARS || isPureAsciiNoDecodeNeeded(text)) {
     return passthroughResult(text);
   }

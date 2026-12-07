@@ -173,47 +173,8 @@ describe('redactAdf', () => {
     redactAdf(d, spansOf(d, 'Mario Rossi'));
     expect(JSON.stringify(d)).toBe(before);
   });
-});
 
-describe('text in attributes (B4, nit 8)', () => {
-  const expand = (title: string, ...content: AdfNode[]): AdfNode => ({
-    type: 'expand',
-    attrs: { title },
-    content,
-  });
-  const image = (alt: string): AdfNode => ({
-    type: 'mediaSingle',
-    content: [{ type: 'media', attrs: { id: 'm1', type: 'file', collection: 'c', alt } }],
-  });
-
-  it('reads an expand title and an image alt text, each on its own line', () => {
-    const d = doc(
-      expand('Mario Rossi home address', p(t('details'))),
-      image('Anna Bianchi ID card'),
-    );
-    expect(adfToText(d)).toBe('Mario Rossi home address\ndetails\nAnna Bianchi ID card');
-  });
-
-  it('redacts an expand title and an image alt text in place', () => {
-    const d = doc(
-      expand('Mario Rossi home address', p(t('details'))),
-      image('Anna Bianchi ID card'),
-    );
-    const out = redactAdf(d, spansOf(d, 'Mario Rossi', 'Anna Bianchi'));
-    expect(out.doc).toEqual(
-      doc(expand('[PERSON] home address', p(t('details'))), image('[PERSON] ID card')),
-    );
-    expect(out.incomplete).toBe(false);
-  });
-
-  it('reads a date as the day it shows, not epoch milliseconds', () => {
-    const d = doc(p(t('born '), { type: 'date', attrs: { timestamp: '1700000000000' } }));
-    expect(adfToText(d)).toBe('born 2023-11-14');
-  });
-});
-
-describe('links (R1)', () => {
-  it('go from every node with the address of a redacted one', () => {
+  it('drops a link from every node with the address of a redacted one', () => {
     const link = (href: string) => ({ type: 'link', attrs: { href } });
     const mail = link('mailto:mario@acme.io');
     const other = link('https://acme.io');
@@ -238,7 +199,41 @@ describe('links (R1)', () => {
   });
 });
 
-describe('more attributes (nits 2, 3)', () => {
+describe('text in attributes', () => {
+  const expand = (title: string, ...content: AdfNode[]): AdfNode => ({
+    type: 'expand',
+    attrs: { title },
+    content,
+  });
+  const image = (alt: string): AdfNode => ({
+    type: 'mediaSingle',
+    content: [{ type: 'media', attrs: { id: 'm1', type: 'file', collection: 'c', alt } }],
+  });
+
+  const withAttrs = doc(
+    expand('Mario Rossi home address', p(t('details'))),
+    image('Anna Bianchi ID card'),
+  );
+
+  it('reads an expand title and an image alt text, each on its own line', () => {
+    expect(adfToText(withAttrs)).toBe('Mario Rossi home address\ndetails\nAnna Bianchi ID card');
+  });
+
+  it('redacts an expand title and an image alt text in place', () => {
+    const out = redactAdf(withAttrs, spansOf(withAttrs, 'Mario Rossi', 'Anna Bianchi'));
+    expect(out.doc).toEqual(
+      doc(expand('[PERSON] home address', p(t('details'))), image('[PERSON] ID card')),
+    );
+    expect(out.incomplete).toBe(false);
+  });
+
+  it.each([
+    ['as the day it shows, not epoch milliseconds', '1700000000000', 'on 2023-11-14'],
+    ['out of range as nothing, without throwing', '1e20', 'on '],
+  ])('reads a date %s', (_, timestamp, text) => {
+    expect(adfToText(doc(p(t('on '), { type: 'date', attrs: { timestamp } })))).toBe(text);
+  });
+
   it('reads and redacts the alt text of an inline file', () => {
     const file = (alt: string): AdfNode => ({
       type: 'mediaInline',
@@ -249,10 +244,5 @@ describe('more attributes (nits 2, 3)', () => {
     expect(redactAdf(d, spansOf(d, 'Mario Rossi')).doc).toEqual(
       doc(p(t('see '), file('[PERSON] payslip.pdf'))),
     );
-  });
-
-  it('reads a date out of range as nothing, without throwing', () => {
-    const d = doc(p(t('on '), { type: 'date', attrs: { timestamp: '1e20' } }));
-    expect(adfToText(d)).toBe('on ');
   });
 });

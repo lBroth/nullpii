@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//
-// The Jira calls the app makes. As the app: read and rewrite an issue's text
-// fields, write the findings property (a mirror: the app never reads it back,
-// anyone who can edit the issue can change it). As the user: check a
-// permission of the user calling the panel or the Rovo action.
+// Jira calls: issue reads and edits as the app, permission checks as the calling user.
 
 import { asApp, asUser, route } from '@forge/api';
 import { type AdfNode, adfToText } from './adf.js';
@@ -13,13 +9,11 @@ export type IssueText = Readonly<Record<ScannedField, string>>;
 
 const NOT_FOUND = 404;
 
-/** A Jira call that failed, with its HTTP status (never the response body,
- * which may echo the issue's text). */
+/** A failed Jira call: the status only, since the body may echo the issue's text. */
 export class JiraError extends Error {
   constructor(
     what: string,
     readonly status: number,
-    /** Seconds Jira asked the app to wait (`Retry-After`), when it did. */
     readonly retryAfter?: number,
   ) {
     super(`Jira ${what}: ${status}`);
@@ -27,16 +21,15 @@ export class JiraError extends Error {
   }
 }
 
-/** The `Retry-After` of a response in seconds, when it gives one as a number. */
+/** `Retry-After` in seconds, when given as a number. */
 function retryAfter(res: { readonly headers?: { get(name: string): string | null } }) {
   const value = Number(res.headers?.get('Retry-After') ?? Number.NaN);
   return Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
-/** The text fields of an issue as Jira stores them, and where it is. */
 export interface Issue {
   readonly id: string;
-  /** The id of the issue's project; `''` if Jira did not say. */
+  /** `''` if Jira did not say. */
   readonly projectId: string;
   readonly summary: string;
   readonly description: AdfNode | null;
@@ -60,7 +53,7 @@ function toIssue(json: IssueJson): Issue {
   };
 }
 
-/** The text of the fields the app scans, as {@link adfToText} reads it. */
+/** The scanned fields as plain text. */
 export function issueText(issue: Issue): IssueText {
   return { summary: issue.summary, description: adfToText(issue.description) };
 }
@@ -71,8 +64,7 @@ export async function readIssue(issueKey: string): Promise<Issue> {
   return issue;
 }
 
-/** The issue, by key or id, or `null` when Jira answers not found: deleted,
- * or hidden from the app by an issue security level. */
+/** The issue by key or id; `null` on 404 (deleted, or hidden by a security level). */
 export async function readIssueIfAny(issueKey: string): Promise<Issue | null> {
   const res = await asApp().requestJira(
     route`/rest/api/3/issue/${issueKey}?fields=summary,description,project`,
@@ -84,22 +76,17 @@ export async function readIssueIfAny(issueKey: string): Promise<Issue | null> {
 
 const NO_CONTENT = 204;
 
-/** The fields an edit sets. */
 export interface IssueEdit {
   readonly summary?: string;
   readonly description?: AdfNode;
 }
 
-/** The result of {@link editIssue}: Jira's status, and the issue as it stands
- * after the edit when Jira accepted it. */
 export interface EditResult {
   readonly status: number;
   readonly issue: Issue | null;
 }
 
-/** Sets `fields` on the issue, as the app, and returns the issue as Jira
- * stored it. With `notify: false` asks Jira not to email the watchers, which
- * Jira grants only to a caller that administers the project or Jira. */
+/** Sets `fields` as the app; `notify: false` is honoured only for a project or Jira admin. */
 export async function editIssue(
   issueKey: string,
   fields: IssueEdit,
@@ -114,17 +101,13 @@ export async function editIssue(
     body: JSON.stringify({ fields }),
   });
   if (!res.ok) return { status: res.status, issue: null };
-  // Without a body (204), the issue is read back.
   if (res.status === NO_CONTENT) return { status: res.status, issue: await readIssue(issueKey) };
   return { status: res.status, issue: toIssue((await res.json()) as IssueJson) };
 }
 
-/** The project permissions the app checks. */
-export type ProjectPermission = 'ADMINISTER_PROJECTS' | 'BROWSE_PROJECTS';
+type ProjectPermission = 'ADMINISTER_PROJECTS' | 'BROWSE_PROJECTS';
 
-/** Whether the user calling the function has `permission` on the issue (an
- * issue they cannot see reads as not found: no). Asked as that user: Jira
- * answers for the caller, who cannot pass someone else's id. */
+/** Whether the calling user has `permission` on the issue, asked as that user. */
 export async function userHasPermission(
   issueKey: string,
   permission: ProjectPermission,

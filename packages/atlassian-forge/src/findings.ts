@@ -1,42 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
-//
-// What a scan of an issue keeps: for each text field, the hash of the text it
-// read, where each finding is and how many of each label were redacted. Never
-// the text, never a finding's content.
+// What a scan keeps per field: the text's hash, finding offsets and redaction counts, never text.
 
 import { createHash } from 'node:crypto';
 import type { Replacement } from './adf.js';
 import type { Finding } from './engine.js';
 
-/** The issue fields the app reads. */
 export const SCANNED_FIELDS = ['summary', 'description'] as const;
 export type ScannedField = (typeof SCANNED_FIELDS)[number];
 
-/** The issue property the findings are stored in. */
 export const FINDINGS_PROPERTY = 'nullpii-findings';
 
-/** A Jira issue property holds at most 32,768 characters; the findings of one
- * field stop well before, and say so. */
+/** Keeps both fields well under the 32,768-character limit of a Jira issue property. */
 const MAX_FINDINGS_PER_FIELD = 300;
 
-/** The findings of one field, compact: `[label, start, end]`. */
 export interface FieldFindings {
-  /** SHA-256 of the text scanned, to tell whether the findings still apply. */
+  /** SHA-256 of the scanned text: the offsets apply only while it matches. */
   readonly hash: string;
   readonly findings: ReadonlyArray<readonly [Finding['label'], number, number]>;
   /** More findings than were kept. */
   readonly truncated: boolean;
-  /** How many of each label the app replaced in this field so far, by label
-   * name (`{ PERSON: 2 }`); absent when none. Counts only, never the values. */
+  /** Placeholders put in the field so far, per label name; absent when none. */
   readonly redacted?: Readonly<Record<string, number>>;
 }
 
-/** The value of {@link FINDINGS_PROPERTY}. */
 export interface IssueFindings {
   /** The nullpii version that scanned. */
   readonly engine: string;
   readonly scannedAt: string;
-  /** When the app last replaced findings in the issue's text. */
   readonly redactedAt?: string;
   readonly fields: Readonly<Partial<Record<ScannedField, FieldFindings>>>;
 }
@@ -65,9 +55,7 @@ export function labelName(label: string): string {
   return label.replace(/^private_/, '').toUpperCase();
 }
 
-/** The findings in order, as spans to replace with `[LABEL]`. Overlapping
- * findings become one span, under the first one's label, so no part of
- * either is left readable; empty ones are dropped. */
+/** Sorted `[LABEL]` spans; overlaps merge into one so no part of either stays readable. */
 export function placeholders(findings: readonly Finding[]): Replacement[] {
   const out: Array<{ start: number; end: number; with: string }> = [];
   for (const { label, start, end } of [...findings].sort((a, b) => a.start - b.start)) {
@@ -90,22 +78,17 @@ export function replaceSpans(text: string, spans: readonly Replacement[]): strin
   return out + text.slice(at);
 }
 
-/** Whether `code` is the first half of a UTF-16 surrogate pair. */
 function isHighSurrogate(code: number): boolean {
   return code >= 0xd800 && code <= 0xdbff;
 }
 
-/** The first `max` UTF-16 units of `text`, one less rather than half a
- * character. */
+/** The first `max` UTF-16 units of `text`, never half a character. */
 function cut(text: string, max: number): string {
   if (text.length <= max) return text;
   return text.slice(0, max > 0 && isHighSurrogate(text.charCodeAt(max - 1)) ? max - 1 : max);
 }
 
-/** `text` with the spans replaced, at most `max` UTF-16 units long (Jira
- * counts a summary's length in them). The cut never falls inside a
- * placeholder or a character: a placeholder that would not fit goes, with
- * all that follows it. `applied` lists the spans whose placeholder is in. */
+/** `text` with spans replaced, cut to `max` UTF-16 units before a placeholder that won't fit. */
 export function replaceSpansWithin(
   text: string,
   spans: readonly Replacement[],
@@ -126,8 +109,7 @@ export function replaceSpansWithin(
   return { text: out + cut(text.slice(at), max - out.length), applied };
 }
 
-/** The spans whose placeholder differs from the text it replaces in `text`:
- * the ones that change something. */
+/** The spans whose placeholder differs from the text it replaces. */
 export function changingSpans(text: string, spans: readonly Replacement[]): Replacement[] {
   return spans.filter((s) => text.slice(s.start, s.end) !== s.with);
 }
@@ -137,7 +119,7 @@ export function maskText(text: string, findings: readonly Finding[]): string {
   return replaceSpans(text, placeholders(findings));
 }
 
-/** How many of each placeholder `spans` hold: `{ PERSON: 2 }`. */
+/** How many of each placeholder `spans` hold, e.g. `{ PERSON: 2 }`. */
 export function placeholderCounts(spans: readonly Replacement[]): Record<string, number> {
   const counts: Record<string, number> = {};
   for (const { with: by } of spans) {
@@ -157,9 +139,7 @@ export function addCounts(
   return out;
 }
 
-/** `text` with every stored finding masked; `null` when the stored findings
- * do not cover it: the text changed since the scan (the offsets no longer
- * apply), or the scan found more than it kept. */
+/** `text` masked from stored findings; `null` if the text changed or findings were truncated. */
 export function maskWithFindings(text: string, stored: FieldFindings): string | null {
   if (stored.truncated || textHash(text) !== stored.hash) return null;
   return maskText(

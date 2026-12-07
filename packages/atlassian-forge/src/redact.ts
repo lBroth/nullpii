@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//
-// Redaction at the source: replace each finding in the issue itself with
-// `[LABEL]`, the originals first saved in secret storage. Redacting the issue
-// is what keeps personal data from an agent: when a user starts a Rovo agent
-// on an issue, Jira itself puts the summary and the description in the
-// prompt, before any action of this app is called.
+// Replaces findings in the issue itself: Jira puts the summary and description in a Rovo
+// agent's prompt before any action of this app runs.
 
 import { type AdfNode, adfToText, redactAdf } from './adf.js';
 import type { Finding } from './engine.js';
@@ -36,30 +32,23 @@ import { forgetIssue, isIssueDeleted, saveOriginals } from './store.js';
 
 type FieldMap<T> = { -readonly [F in ScannedField]: T };
 
-/** Every finding of every field of a scan. */
 export type Found = Readonly<Record<ScannedField, readonly Finding[]>>;
 
-/** Jira refuses a summary longer than this, in UTF-16 units. */
+/** Jira's summary limit, in UTF-16 units. */
 const MAX_SUMMARY_CHARS = 255;
 
-/** What a redaction changes. */
-export interface RedactionPlan {
-  /** The fields to write, each with its findings replaced. */
+interface RedactionPlan {
   readonly edit: IssueEdit;
-  /** The same fields as they are now: what secret storage keeps. */
+  /** The same fields before the edit: what secret storage keeps. */
   readonly originals: OriginalsRecord['fields'];
-  /** Placeholders put in each field, by label name: only those that change
-   * the text and are in the field as written. */
+  /** Placeholders per field that change the text and made it into the edit. */
   readonly counts: Partial<FieldMap<Readonly<Record<string, number>>>>;
-  /** Fields where part of a finding is in text the app does not edit (a
-   * mention, a card): still there after the edit. */
+  /** Part of a finding sits in text the app does not edit (a mention, a card). */
   readonly incomplete: Partial<FieldMap<boolean>>;
 }
 
-/** The redaction of `fields` of `issue`, or `null` when none would change
- * (nothing found, only text the app does not edit, or text that already is
- * its placeholder: so the app's own edit never leads to another). */
-export function planRedaction(
+/** `null` when nothing would change, so the app's own edit never triggers another. */
+function planRedaction(
   issue: Issue,
   text: IssueText,
   found: Found,
@@ -92,8 +81,7 @@ export function planRedaction(
   return { edit, originals, counts, incomplete };
 }
 
-/** `value` as JSON with the keys of every object sorted: equal for equal
- * content whatever order Jira lists the keys in. */
+/** JSON with sorted keys: Jira's key order varies. */
 function canonical(value: unknown): string {
   return JSON.stringify(value, (_key, v: unknown) =>
     v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -102,23 +90,18 @@ function canonical(value: unknown): string {
   );
 }
 
-/** Whether the issue's text fields are exactly as they were: the whole
- * description document, not only its text, so that an edit of formatting,
- * an image or a mention is never overwritten. */
+/** Compares the whole description document, so a formatting-only edit is never overwritten. */
 function sameContent(a: Issue, b: Issue): boolean {
   return a.summary === b.summary && canonical(a.description) === canonical(b.description);
 }
 
-/** Whether every field `edit` sets still reads as `before` in `issue`. */
+/** Whether every field `edit` sets still reads as `before`: Jira ignored the edit. */
 function unchanged(issue: Issue, edit: IssueEdit, before: IssueText): boolean {
   const after = issueText(issue);
   return SCANNED_FIELDS.every((f) => edit[f] === undefined || after[f] === before[f]);
 }
 
-/** Writes the redacted fields, asking Jira not to email the watchers the
- * change. Jira grants that only to a caller that administers the project or
- * Jira, and refuses it (400 or 403) or, as its docs put it, ignores the
- * request otherwise: then the edit is made again, with the usual email. */
+/** Edits without emailing watchers; when Jira refuses or ignores that, edits again with email. */
 async function writeRedaction(
   issueKey: string,
   edit: IssueEdit,
@@ -130,16 +113,14 @@ async function writeRedaction(
   return editIssue(issueKey, edit, true);
 }
 
-/** A redaction made. */
-export interface Redacted {
+interface Redacted {
   readonly plan: RedactionPlan;
-  /** The issue as Jira stored it after the edit. */
+  /** As Jira stored it after the edit. */
   readonly issue: Issue;
   readonly at: string;
 }
 
-/** The plan and the originals list that keeps it; the description is left
- * out (and stays as it is) when its originals cannot be kept. */
+/** The plan and its originals list; the description is left unredacted if they cannot fit. */
 async function planWithRecords(
   issueKey: string,
   issue: Issue,
@@ -163,11 +144,7 @@ async function planWithRecords(
   return { plan: summaryOnly, records: fallback };
 }
 
-/** Replaces the findings in the issue itself, the originals first saved in
- * secret storage. `null` when nothing was replaced: then the issue is as the
- * scan read it (and the originals as they were), or a user changed it
- * meanwhile (and that edit queued a scan). The caller holds the issue's lock:
- * no other scan reads or writes its originals meanwhile. */
+/** Saves the originals, then redacts the issue; `null` if nothing was replaced. */
 export async function redactIssue(
   issueKey: string,
   issue: Issue,
@@ -200,8 +177,7 @@ export async function redactIssue(
   return { plan, issue: result.issue, at };
 }
 
-/** The edit, the originals already saved. An `issue` of `null` in the result
- * means no edit was made, and the originals list is back as it was. */
+/** Makes the edit; on `issue: null` nothing was edited and the originals are restored. */
 async function writeOnce(
   issueKey: string,
   issue: Issue,
@@ -209,9 +185,7 @@ async function writeOnce(
   plan: RedactionPlan,
   previous: readonly OriginalsRecord[],
 ): Promise<EditResult> {
-  // Read again as late as possible. Jira has no conditional edit: this
-  // narrows the window in which a user's edit can be overwritten, it cannot
-  // close it.
+  // Jira has no conditional edit: reading late narrows the window for overwriting a user's edit.
   if (!sameContent(await readIssue(issueKey), issue)) {
     await saveOriginals(issue.id, previous);
     console.info(`not redacted ${issueKey}: the issue changed during the scan`);
@@ -219,20 +193,15 @@ async function writeOnce(
   }
   const result = await writeRedaction(issueKey, plan.edit, text);
   if (result.issue !== null && !unchanged(result.issue, plan.edit, text)) return result;
-  // The record would stand for an edit that never happened, and making room
-  // for it may have dropped older originals: put the list back.
+  // Making room for the record may have dropped older originals: put the list back.
   await saveOriginals(issue.id, previous);
   const why = result.issue === null ? 'refused' : 'ignored';
   console.info(`not redacted ${issueKey}: Jira ${why} the edit (${result.status})`);
   return { status: result.status, issue: null };
 }
 
-/** After a throw between saving the originals and the end of the edit: an
- * issue Jira deleted takes its originals with it; one still as the scan read
- * it was not edited, so the originals list goes back as it was; one that
- * changed may hold the app's edit, and one the app cannot read (not found:
- * deleted, or hidden by an issue security level) may too, so the record
- * stays. Failing here too is logged, and the first error is the one thrown. */
+/** After a throw mid-edit: forget a deleted issue, restore the list if unchanged; keep the record
+ * if it changed or cannot be read (it may hold the app's edit). The caller rethrows. */
 async function settleAfterError(
   issueKey: string,
   issue: Issue,
@@ -254,7 +223,6 @@ async function settleAfterError(
   }
 }
 
-/** `findings` with the redaction counts so far. */
 function withRedacted(
   findings: FieldFindings,
   redacted: Readonly<Record<string, number>> | undefined,
@@ -262,11 +230,7 @@ function withRedacted(
   return redacted === undefined ? findings : { ...findings, redacted };
 }
 
-/** The state after a scan: per field, the findings in the text as it now
- * stands and the counts redacted so far. `scan` finds again what an edit
- * could not reach, at its new offsets; without it, such a field is marked
- * cut (`truncated`), so the panel shows no preview and the Rovo action scans
- * it again. */
+/** The state after a scan; without `scan`, a field the edit left unfinished is marked truncated. */
 export async function findingsAfter(
   engine: string,
   text: IssueText,
@@ -280,14 +244,12 @@ export async function findingsAfter(
     const before = previous?.fields[field]?.redacted;
     const counts = redacted?.plan.counts[field];
     const now = redacted === null ? text[field] : issueText(redacted.issue)[field];
-    // A field the edit did not set, or that Jira left as it was.
     if (counts === undefined || now === text[field]) {
       fields[field] = withRedacted(fieldFindings(text[field], found[field]), before);
       continue;
     }
     const incomplete = redacted?.plan.incomplete[field] === true;
     if (incomplete && scan === null) {
-      // Not scanned yet: marked cut, so nothing masks from it or shows it.
       const unknown = { ...fieldFindings(now, []), truncated: true };
       fields[field] = withRedacted(unknown, addCounts(before, counts));
       continue;

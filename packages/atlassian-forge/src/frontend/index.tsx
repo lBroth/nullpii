@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//
-// The issue panel: what nullpii replaced in the summary and the description,
-// the text as it now stands, and, for a project admin, the originals.
+// The issue panel: redaction counts, the current text and, for project admins, the originals.
 
 import { invoke } from '@forge/bridge';
 import ForgeReconciler, {
@@ -18,8 +16,7 @@ import ForgeReconciler, {
 import React, { useCallback, useEffect, useState } from 'react';
 import type { PanelField, PanelState, RevealResult } from '../index.js';
 
-/** The resolver's value: `invoke` wraps it in `{ body }` only when the call
- * asked for metadata, which this panel never does. */
+/** `invoke` wraps the value in `{ body }` only for calls that ask for metadata. */
 function bodyOf<T extends object>(response: T | { body: T }): T {
   return 'body' in response ? response.body : response;
 }
@@ -29,7 +26,6 @@ const FIELD_NAMES: Record<PanelField['field'], string> = {
   description: 'Description',
 };
 
-/** How long to wait before asking again while a scan runs. */
 const POLL_MS = 5000;
 
 function Counts({

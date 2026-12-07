@@ -1,23 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//
-// The app's function handlers (CommonJS once bundled, as Forge requires).
-//
-//   onIssueEvent      issue created or its text edited → queue a scan; any
-//                     issue event notes the issue's project (it may have moved)
-//   onIssueDeleted    issue deleted → forget all the app kept about it
-//   onProjectDeleted  project deleted → queue forgetting each of its issues
-//                     (cleanup.ts)
-//   scanIssue         the queue's consumer: scan the text, replace each
-//                     finding in the issue with a placeholder (redact.ts),
-//                     keep the originals in secret storage, store the counts;
-//                     and the clearing jobs of a deleted project
-//   panel             the issue panel's resolver: the counts and the text;
-//                     the originals for a project admin
-//   maskedIssue       Rovo action: the issue's text with every finding masked
-//
-// Scans run in the consumer (up to 900 s), one at a time per issue; the
-// panel's resolver (25 s) and the Rovo action (55 s) mask from the stored
-// findings and scan inline only when the text changed after the last scan.
+// The Forge function handlers named in manifest.yml.
 
 import ResolverModule from '@forge/resolver';
 import { type IssueEvent, giveUpCheck, runCheck, runProjectPage } from './cleanup.js';
@@ -39,7 +21,6 @@ import {
   userHasPermission,
   writeFindings,
 } from './jira.js';
-import { scanStdin } from './local.js';
 import { type OriginalsText, originalsText, readOriginals } from './originals.js';
 import { type QueueBody, queueScan } from './queue.js';
 import { type Found, findingsAfter, redactIssue } from './redact.js';
@@ -68,38 +49,28 @@ export { onIssueDeleted, onProjectDeleted, recheckDeletedProjects } from './clea
 /** Set at build time (scripts/package.mjs). */
 declare const __NULLPII_VERSION__: string;
 
-/** The directory the bundle runs from: the app's deployed files sit beside it. */
+/** The bundle is CommonJS; the deployed model/ and wasm/ directories sit beside it. */
 const ROOT = __dirname;
 
-/** The scan lock outlives the consumer's 900 s timeout, so a running scan
- * never loses it. */
+/** Outlives the consumer's 900 s timeout, so a running scan never loses its lock. */
 const LOCK_SECONDS = 960;
-/** How long a scan the panel queued keeps it from queueing another. */
 const QUEUED_SECONDS = 900;
-/** When a scan of the same issue runs, try again after this. */
 const BUSY_DELAY_SECONDS = 60;
-/** Scans of one text started this many times, or a job failing this many
- * times, are given up: the queue would retry for a day or more, and a scan
- * loads the model each time. */
+/** The queue would otherwise retry for a day, loading the model each time. */
 const MAX_ATTEMPTS = 3;
-/** Jira refusals no retry changes: bad request, forbidden. A 401 may be a
- * token that expired mid-run, and counts as an attempt. */
+/** 400 and 403 never change on retry; a 401 may be a token that expired mid-run. */
 const PERMANENT_STATUSES: ReadonlySet<number> = new Set([400, 403]);
 const NOT_FOUND = 404;
-/** The changelog field of a move to another project. */
 const PROJECT_FIELD = 'project';
 
-/** Queue a scan when an issue is created or its summary or description
- * changes. Every issue event first notes the project the issue is in now: a
- * move changes it and sends no text change. A move is noted even for an
- * issue the app has not noted yet: its first scan may have read the project
- * before the move, and leaves a note already there alone. */
+/** Notes the issue's project, then queues a scan when the summary or description changed. */
 export async function onIssueEvent(event: IssueEvent): Promise<void> {
   const issueKey = event.issue?.key;
   const issueId = event.issue?.id;
   const projectId = event.issue?.fields?.project?.id;
   const items = event.changelog?.items;
   if (issueId !== undefined && projectId !== undefined) {
+    // A move is noted even before the first scan, which leaves an existing note alone.
     const moved = items?.some((i) => i.field?.toLowerCase() === PROJECT_FIELD) === true;
     await (moved ? indexIssue : reindexIfKnown)(String(projectId), issueId);
   }
@@ -111,7 +82,6 @@ export async function onIssueEvent(event: IssueEvent): Promise<void> {
   console.info(`queued a scan of ${issueKey} (${event.eventType ?? 'event'})`);
 }
 
-/** Every finding of every field: all of them, not the ones the state keeps. */
 async function scanFields(text: Readonly<Record<ScannedField, string>>): Promise<Found> {
   const found: Partial<Record<ScannedField, Found[ScannedField]>> = {};
   for (const field of SCANNED_FIELDS) found[field] = (await scanText(ROOT, text[field])).findings;
@@ -120,14 +90,12 @@ async function scanFields(text: Readonly<Record<ScannedField, string>>): Promise
 
 const rescan = async (t: string) => (await scanText(ROOT, t)).findings;
 
-/** How far a scan got: its attempt number on the text it read, once read. */
 interface Progress {
   attempt: number;
   hash: string;
 }
 
-/** Copies the counts to the issue property. A mirror: when Jira refuses it,
- * the scan still stands. */
+/** The issue property is only a mirror for other tools: a refused write does not fail the scan. */
 async function mirrorFindings(issueKey: string, state: Parameters<typeof writeFindings>[1]) {
   try {
     await writeFindings(issueKey, state);
@@ -137,11 +105,9 @@ async function mirrorFindings(issueKey: string, state: Parameters<typeof writeFi
   }
 }
 
-/** The text hash of a failure before the issue's text was read. */
+/** The failure hash when the issue's text was never read. */
 const BEFORE_TEXT = '';
 
-/** Gives up scanning an issue's text: records why, as a code, and the hash
- * of the text, so a new text is scanned anew. */
 async function giveUp(
   issueKey: string,
   issueId: string,
@@ -154,19 +120,17 @@ async function giveUp(
   console.info(`scan of ${issueKey} given up after ${attempts} attempts: ${reason}`);
 }
 
-/** Scans the issue and redacts it; the caller holds its lock. The attempt is
- * counted before any work: a run killed by a timeout or out of memory never
- * reaches a `catch` or a `finally`, and must still count. */
+/** Scans and redacts the issue; the caller holds its lock. */
 async function scanLocked(
   issueKey: string,
   issueId: string,
   started: number,
   progress: Progress,
 ): Promise<void> {
-  // Read under the lock: no other scan of the issue edits it from here on.
   const issue = await readIssue(issueKey);
   const text = issueText(issue);
   progress.hash = issueTextHash(text);
+  // Counted before any work: a run killed by a timeout never reaches catch or finally.
   progress.attempt = await countAttempt(issueId, progress.hash);
   if (progress.attempt > MAX_ATTEMPTS) {
     const failure = await readFailure(issueId);
@@ -182,8 +146,7 @@ async function scanLocked(
   const found = await scanFields(text);
   const redacted = await redactIssue(issueKey, issue, text, found);
   const v = __NULLPII_VERSION__;
-  // The counts first, before anything else can fail: a retry would find
-  // nothing left to redact, and the counts would never reach the state.
+  // Counts first: a retry after a later failure finds nothing left to redact and would lose them.
   if (redacted !== null) {
     await writeState(issueId, await findingsAfter(v, text, found, previous, redacted, null));
   }
@@ -191,14 +154,12 @@ async function scanLocked(
   await writeState(issueId, state);
   await mirrorFindings(issueKey, state);
   await Promise.all([clearQueued(issueId), clearFailure(issueId), clearAttempts(issueId)]);
-  // Deleted while the model ran or the state was written: the deletion may
-  // have cleared it before the writes above, and nothing of it is to be kept.
+  // A deletion during the scan may have cleared before the writes above.
   if (await isIssueDeleted(issueId)) {
     await forgetIssue(issueId);
     console.info(`scan of ${issueKey} dropped: Jira deleted the issue`);
     return;
   }
-  // Counts and sizes only: never the text or what was found in it.
   const chars = SCANNED_FIELDS.reduce((n, f) => n + text[f].length, 0);
   const total = SCANNED_FIELDS.reduce((n, f) => n + found[f].length, 0);
   const rssMb = Math.round(process.memoryUsage().rss / 2 ** 20);
@@ -207,22 +168,18 @@ async function scanLocked(
   );
 }
 
-/** What the queue's consumer is told of an event it has seen before. */
 interface RetryContext {
   readonly retryCount?: number;
 }
 
-/** A scan failure the queue is to retry: past {@link afterFailure}'s count,
- * not to be counted again. */
+/** A scan failure already counted by {@link afterFailure}, for the queue to retry. */
 class RetryScan extends Error {
   constructor(readonly failure: unknown) {
     super('scan failed, to be retried');
   }
 }
 
-/** After a failed scan: throws for the queue to retry, or gives up (a
- * refusal no retry changes, or the last attempt). Not found is never taken
- * for deleted: only an issue Jira said it deleted is forgotten. */
+/** Throws for the queue to retry, or gives up on a permanent refusal or the last attempt. */
 async function afterFailure(
   issueKey: string,
   issueId: string,
@@ -235,7 +192,7 @@ async function afterFailure(
     await dropNotFound(issueKey, issueId);
     return;
   }
-  // Failed before counting (reading the issue): the queue's count stands in.
+  // Failed before counting: the queue's retry count stands in.
   const attempt = progress.attempt > 0 ? progress.attempt : retries + 1;
   const permanent = status !== undefined && PERMANENT_STATUSES.has(status);
   if (!permanent && attempt < MAX_ATTEMPTS) throw new RetryScan(err);
@@ -248,8 +205,7 @@ async function afterFailure(
   );
 }
 
-/** A scan of an issue the app cannot find: forgotten if Jira said it deleted
- * it, otherwise only dropped (an issue security level hides it, say). */
+/** Forgets the issue only if Jira said it deleted it: a security level also answers 404. */
 async function dropNotFound(issueKey: string, issueId: string | undefined): Promise<void> {
   if (issueId !== undefined && (await isIssueDeleted(issueId))) {
     await forgetIssue(issueId);
@@ -259,8 +215,6 @@ async function dropNotFound(issueKey: string, issueId: string | undefined): Prom
   console.info(`scan of ${issueKey} dropped: not found (${NOT_FOUND})`);
 }
 
-/** One scan: the lock, the attempt, the scan. A scan of an issue another scan
- * holds is queued again, a little later. */
 async function runScan(issueKey: string, issueId: string | undefined, retries: number) {
   const started = Date.now();
   const found = await readIssueIfAny(issueKey);
@@ -285,15 +239,13 @@ async function runScan(issueKey: string, issueId: string | undefined, retries: n
   }
 }
 
-/** The work of one queued event. */
 async function run(body: QueueBody, retries: number): Promise<void> {
   if ('forgetProject' in body) return runProjectPage(body);
   if ('forgetIssueId' in body) return runCheck(body);
   return runScan(body.issueKey, body.issueId, retries);
 }
 
-/** A failure outside a counted scan (reading the issue, the lock, a clearing
- * job): the queue retries it, up to {@link MAX_ATTEMPTS} runs of the event. */
+/** Gives up a job that failed outside a counted scan, after {@link MAX_ATTEMPTS} runs. */
 async function giveUpJob(body: QueueBody, err: unknown, attempts: number): Promise<void> {
   const status = err instanceof JiraError ? ` (${err.status})` : '';
   if ('issueKey' in body && body.issueId !== undefined) {
@@ -311,7 +263,7 @@ async function giveUpJob(body: QueueBody, err: unknown, attempts: number): Promi
   console.info(`${what} given up after ${attempts} attempts${status}`);
 }
 
-/** The queue's consumer. */
+/** The queue's consumer: scans, project pages and checks of deleted projects' issues. */
 export async function scanIssue(event: {
   readonly body: QueueBody;
   readonly retryContext?: RetryContext;
@@ -327,45 +279,38 @@ export async function scanIssue(event: {
   }
 }
 
-/** One field as the panel shows it. */
 export interface PanelField {
   readonly field: ScannedField;
-  /** Findings still in the text, count per label name, e.g. `{ PERSON: 2 }`. */
+  /** Findings still in the text, per label name. */
   readonly counts: Readonly<Record<string, number>>;
-  /** Placeholders the app put in the field so far, count per label name. */
+  /** Placeholders put in the field so far, per label name. */
   readonly redacted: Readonly<Record<string, number>>;
-  /** The field's text as it stands, with any finding still in it masked;
-   * `null` while a scan is due. */
+  /** The current text with findings masked; `null` while a scan is due. */
   readonly masked: string | null;
   readonly truncated: boolean;
 }
 
 export interface PanelState {
-  /** `failed`: the app gave up scanning the text as it stands. */
   readonly status: 'scanned' | 'scanning' | 'failed';
-  /** Why, as a code (`jira-403`, `error`), when `failed`. */
   readonly failure: string | null;
   readonly scannedAt: string | null;
   readonly redactedAt: string | null;
-  /** Secret storage holds originals of the issue (shown to project admins). */
   readonly hasOriginals: boolean;
   readonly fields: readonly PanelField[];
 }
 
-/** What `reveal` returns: the originals, newest redaction first, or a refusal. */
+/** The originals, newest first, or a refusal. */
 export type RevealResult =
   | { readonly allowed: false }
   | { readonly allowed: true; readonly records: readonly OriginalsText[] };
 
-/** Queues a scan unless one the panel queued is still due: the panel asks on
- * every poll, and several people may have it open. */
+/** Queues at most one scan per stale state: the panel asks on every poll, from every viewer. */
 async function queueOnce(issueKey: string, issueId: string): Promise<void> {
   const token = await acquire(queuedKey(issueId), QUEUED_SECONDS);
   if (token === null) return;
   try {
     await queueScan(issueKey, issueId);
   } catch (err) {
-    // Not queued: the next poll may try again.
     await release(queuedKey(issueId), token);
     throw err;
   }
@@ -384,8 +329,6 @@ async function panelState(issueKey: string): Promise<PanelState> {
     const found = stored?.fields[field];
     const current = found !== undefined && textHash(text[field]) === found.hash;
     if (!current) stale = true;
-    // A field with more findings than were kept shows its counts, not a
-    // preview that would leave the rest readable.
     const masked = current ? maskWithFindings(text[field], found) : null;
     const counts: Record<string, number> = {};
     for (const [label] of current ? found.findings : []) {
@@ -400,9 +343,7 @@ async function panelState(issueKey: string): Promise<PanelState> {
       truncated: found?.truncated ?? false,
     };
   });
-  // Given up on this very text, or before any text was read: say so, and
-  // queue nothing until a scan works or someone asks to scan again. A
-  // failure on another text is past.
+  // A failure on another text is past; one before any text was read holds until a scan works.
   const failedOn = failure?.hash;
   const failed =
     stale && (failedOn === BEFORE_TEXT || failedOn === issueTextHash(text)) ? failure : null;
@@ -417,8 +358,7 @@ async function panelState(issueKey: string): Promise<PanelState> {
   };
 }
 
-/** The context of a Jira issue module's resolver: set by Forge, not by the
- * page, so it can be trusted for authorization. */
+/** Set by Forge, not by the page, so it can be trusted for authorization. */
 interface IssueContext {
   readonly accountId?: string;
   readonly extension?: { readonly issue?: { readonly key?: string } };
@@ -430,14 +370,11 @@ function contextIssueKey(context: IssueContext): string {
   return key;
 }
 
-/** `@forge/resolver` is CommonJS with a `default` export: Node's interop (and
- * the bundle's) hands this module the whole `module.exports`, TypeScript the
- * class. Either way, take the class. */
+/** `@forge/resolver` is CommonJS: the bundle sees `module.exports`, TypeScript the class. */
 const Resolver =
   (ResolverModule as unknown as { default?: typeof ResolverModule }).default ?? ResolverModule;
 
-/** The originals of the issue in `context`, only for a user who administers
- * its project. The check runs here, as that user, never in the page. */
+/** The originals, only for a project admin, checked here as the calling user. */
 async function reveal(context: IssueContext): Promise<RevealResult> {
   const issueKey = contextIssueKey(context);
   if (context.accountId === undefined) {
@@ -459,7 +396,6 @@ resolver.define('getState', ({ context }) => panelState(contextIssueKey(context 
 resolver.define('rescan', async ({ context }) => {
   const issueKey = contextIssueKey(context as IssueContext);
   const { id } = await readIssue(issueKey);
-  // Asked for: a scan given up is tried again, its attempts counted anew.
   await Promise.all([clearFailure(id), clearAttempts(id)]);
   await queueOnce(issueKey, id);
   return { queued: true };
@@ -467,20 +403,15 @@ resolver.define('rescan', async ({ context }) => {
 resolver.define('reveal', ({ context }) => reveal(context as IssueContext));
 export const panel = resolver.getDefinitions();
 
-/** The Rovo action's payload: the issue the agent is looking at. */
 interface ActionPayload {
   readonly issueKey?: string;
   readonly context?: { readonly jira?: { readonly issueKey?: string } };
 }
 
-/** The answer to a request for an issue the user cannot see, or that does
- * not exist: the same for both, so it tells nothing. */
+/** The same answer for a missing issue and a hidden one, so it reveals nothing. */
 const NO_SUCH_ISSUE = { error: 'No such issue, or you cannot see it.' } as const;
 
-/** The issue's summary and description with every finding masked, for an
- * agent to read instead of the original. The issue key comes from the agent:
- * the user must be able to browse the issue, checked as that user, before
- * the app reads it. */
+/** Rovo action: the issue's text masked, if the calling user can browse the issue. */
 export async function maskedIssue(
   payload: ActionPayload,
 ): Promise<Readonly<Record<ScannedField, string>> | { readonly error: string }> {
@@ -498,11 +429,4 @@ export async function maskedIssue(
       maskText(text[field], (await scanText(ROOT, text[field])).findings);
   }
   return out as Record<ScannedField, string>;
-}
-
-if (require.main === module) {
-  scanStdin(ROOT).catch((err: unknown) => {
-    console.error(err);
-    process.exit(1);
-  });
 }

@@ -1,10 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: Apache-2.0
-//
-// Builds the directory Forge uploads (manual packaging): one CommonJS bundle of
-// the handlers with the engine inside, ONNX Runtime Web's WASM file, and the
-// model. Forge does not run this; run it before `forge deploy`.
-//
+// Builds the directory Forge uploads (manual packaging); run it before `forge deploy`.
 //   node scripts/package.mjs <model dir> [out dir, default: out]
 
 import {
@@ -20,7 +16,6 @@ import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
 
 const MODEL_FILES = ['model.onnx', 'tokenizer.json', 'tokenizer_config.json', 'gliner_config.json'];
-/** ONNX Runtime Web's WASM build and the module that loads it. */
 const WASM_FILES = ['ort-wasm-simd-threaded.wasm', 'ort-wasm-simd-threaded.mjs'];
 /** Forge's app size limit, in MB. */
 const APP_LIMIT_MB = 100;
@@ -33,8 +28,7 @@ if (modelDir === undefined) {
 const out = resolve(outArg);
 const coreVersion = JSON.parse(readFileSync(resolve('../../package.json'), 'utf8')).version;
 
-/** The engine reads its version from the package.json beside it, which the
- * bundle has not: the version is written in at build time instead. */
+/** The bundle has no package.json to read the engine version from: inline it. */
 const fixedVersion = {
   name: 'nullpii-version',
   setup(b) {
@@ -57,7 +51,7 @@ await build({
   format: 'cjs',
   minify: true,
   legalComments: 'linked',
-  // The native defaults the runtime overrides replace: never loaded on Forge.
+  // Native defaults the runtime overrides replace; never loaded on Forge.
   external: ['onnxruntime-node', 'tokenizers'],
   // onnxruntime-web's Node build, CommonJS.
   alias: { 'onnxruntime-web': resolve('node_modules/onnxruntime-web/dist/ort.node.min.js') },
@@ -66,7 +60,7 @@ await build({
   logLevel: 'warning',
 });
 
-// The bundle is CommonJS whatever package.json encloses the output directory.
+// Keeps the bundle CommonJS whatever package.json encloses the output directory.
 writeFileSync(join(out, 'package.json'), '{ "type": "commonjs" }\n');
 
 for (const f of MODEL_FILES) cpSync(join(modelDir, f), join(out, 'model', f));

@@ -1,11 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: Apache-2.0
-//
-// Writes a dist directory the benchmark can run (`bench_pipeline.py capture
-// --dist <out>`): the engine of <core dist>, with every NullPii built on the
-// Forge runtime (ONNX Runtime Web + tokenizers.js). The whole pipeline runs,
-// recognizers and filters included, as it would inside the app.
-//
+// A dist for `bench_pipeline.py capture --dist <out>`: the core engine on the Forge runtime.
 //   node scripts/bench-dist.mjs <core dist> <this package's dist> <out>
 
 import { mkdirSync, writeFileSync } from 'node:fs';

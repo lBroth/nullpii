@@ -6,16 +6,8 @@ import { dropCleanPublicUrlSpans, urlPolicy, urlRelease } from '../src/url-filte
 
 const POLICY = urlPolicy();
 
-/** `core:url` is greedy (`[^\s<>"]+`), so PII glued to a URL without
- * whitespace lands inside the URL span. Dropping such a span emits the
- * nested secret as plaintext — verified end-to-end against the real
- * model before this guard existed:
- *
- *   x https://python.org/a,AKIAIOSFODNN7EXAMPLE y
- *     main            → x {{PII_PRIVATE_URL_0}} y
- *     allowlist, pre  → x https://python.org/a,AKIAIOSFODNN7EXAMPLE y   ← leak
- *     allowlist, post → x {{PII_PRIVATE_URL_0}} y
- */
+// `core:url` is greedy, so PII glued to a URL lands inside the URL span:
+// releasing that span would leave the PII in clear.
 const span = (label: string, start: number, end: number, text: string): PiiSpan =>
   ({ label, start, end, text, score: 0.95 }) as PiiSpan;
 
@@ -28,9 +20,7 @@ describe('dropCleanPublicUrlSpans', () => {
   it('keeps an allowlisted URL that carries a nested secret', () => {
     const url = span('private_url', 2, 43, 'https://python.org/a,AKIAIOSFODNN7EXAMPLE');
     const key = span('secret', 23, 43, 'AKIAIOSFODNN7EXAMPLE');
-    // Both survive the filter; cross-label dedupe then collapses them to
-    // the outer URL span, so the whole URL is redacted rather than the
-    // key being emitted in the clear.
+    // Cross-label dedupe later keeps the outer URL span.
     expect(dropCleanPublicUrlSpans([url, key], POLICY)).toHaveLength(2);
   });
 
@@ -52,9 +42,7 @@ describe('dropCleanPublicUrlSpans', () => {
   });
 
   it('ignores a nested span of the same label — only foreign PII counts', () => {
-    // The nested url fragment does not block the drop, and it goes with
-    // its parent: keeping it would mask `python.org` inside a URL the
-    // allowlist just declared public, shredding the reference.
+    // The fragment goes with its parent, or it would mask part of a public URL.
     const url = span('private_url', 0, 36, 'https://python.org/acme/infra-gitops');
     const inner = span('private_url', 8, 18, 'python.org');
     expect(dropCleanPublicUrlSpans([url, inner], POLICY)).toEqual([]);
@@ -63,8 +51,7 @@ describe('dropCleanPublicUrlSpans', () => {
 
 describe('urlRelease — concatenated URLs', () => {
   it('refuses to allowlist a span carrying more than one scheme', () => {
-    // One greedy span covers both; judging it by the first host would
-    // allowlist the internal one on github.com's authority.
+    // Judging by the first host would release the internal URL too.
     expect(urlRelease('https://github.com/foo,https://acme.io/internal', POLICY)).toBe('mask');
     expect(urlRelease('https://github.com/x?next=https://acme.io/internal', POLICY)).toBe('mask');
   });

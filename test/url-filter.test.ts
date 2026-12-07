@@ -5,9 +5,7 @@ import { InvalidConfigError } from '../src/errors.js';
 import type { PiiSpan, UrlRelease } from '../src/types/index.js';
 import { dropCleanPublicUrlSpans, urlPolicy, urlRelease } from '../src/url-filter.js';
 
-/** Spans must carry realistic, non-overlapping offsets: the drop rule is
- * containment-aware, so a fixture that parks every span at 0 would read
- * as "this URL has PII nested inside it" and keep everything. */
+/** Real offsets: spans parked at 0 would read as PII nested in the URL. */
 function urlSpan(text: string, start = 0): PiiSpan {
   return { label: 'private_url', start, end: start + text.length, text, score: 0.95 };
 }
@@ -15,77 +13,48 @@ function urlSpan(text: string, start = 0): PiiSpan {
 const POLICY = urlPolicy();
 
 describe('urlRelease, built-in policy', () => {
-  it('releases code-hosting URLs whole by default', () => {
-    for (const u of [
-      'https://github.com/foo/bar',
-      'https://gist.github.com/alice/0123abcd',
-      'https://gitlab.com/group/project/-/issues/3',
-      'https://raw.githubusercontent.com/debug-js/debug/master/README.md',
-      'https://huggingface.co/alice/private-model',
-    ]) {
-      expect(urlRelease(u, POLICY), u).toBe('full');
-    }
-  });
-
-  it('releases reference and documentation URLs whole', () => {
-    expect(urlRelease('https://anthropic.com/news', POLICY)).toBe('full');
-    expect(urlRelease('https://docs.python.org/3/library/', POLICY)).toBe('full');
-    expect(urlRelease('https://developer.mozilla.org/en-US/', POLICY)).toBe('full');
-  });
-
-  it('releases the package-registry tarball hosts lockfiles cite', () => {
-    for (const u of [
-      'https://registry.npmjs.org/fastify/-/fastify-5.2.0.tgz',
-      'https://registry.yarnpkg.com/debug/-/debug-4.4.3.tgz',
-      'https://files.pythonhosted.org/packages/ab/cd/numpy-2.0.whl',
-    ]) {
-      expect(urlRelease(u, POLICY), u).toBe('full');
-    }
-  });
-
-  it('releases README badge, CI, coverage and CDN hosts', () => {
-    for (const u of [
-      'https://img.shields.io/npm/v/debug.svg',
-      'https://travis-ci.org/debug-js/debug.svg?branch=master',
-      'https://coveralls.io/repos/github/debug-js/debug/badge.svg',
-      'https://badge.fury.io/js/debug.svg',
-      'https://cdn.jsdelivr.net/npm/debug@4/src/index.js',
-    ]) {
-      expect(urlRelease(u, POLICY), u).toBe('full');
-    }
-  });
-
-  it('keeps customer consoles under a vendor domain masked', () => {
-    for (const u of [
-      'https://console.aws.amazon.com/ec2/home?region=eu-west-1#Instances:',
-      'https://console.anthropic.com/settings/keys',
-      'https://storage.cloud.google.com/acme-private-bucket/report.pdf',
-    ]) {
-      expect(urlRelease(u, POLICY), u).toBe('mask');
-    }
-  });
-
-  it('keeps personal websites masked', () => {
-    expect(urlRelease('https://sindresorhus.com', POLICY)).toBe('mask');
-    expect(urlRelease('https://feross.org/support', POLICY)).toBe('mask');
-  });
-
-  it('does not extend to look-alike or private registry hosts', () => {
-    expect(urlRelease('https://registry.npmjs.org.attacker.io/x', POLICY)).toBe('mask');
-    expect(urlRelease('https://npm.acme-corp.internal/pkg/-/pkg-1.0.0.tgz', POLICY)).toBe('mask');
-  });
-
-  it('ignores a leading `www.`', () => {
-    expect(urlRelease('https://www.wikipedia.org/wiki/Foo', POLICY)).toBe('full');
-    expect(urlRelease('www.github.com/issues', POLICY)).toBe('full');
-  });
-
-  it('masks unrelated hosts and malformed input (over-redact stance)', () => {
-    expect(urlRelease('https://acme.io/internal/dashboard', POLICY)).toBe('mask');
-    expect(urlRelease('https://example.com/foo', POLICY)).toBe('mask');
-    expect(urlRelease('not a url', POLICY)).toBe('mask');
-    expect(urlRelease('javascript:alert(1)', POLICY)).toBe('mask');
-    expect(urlRelease('', POLICY)).toBe('mask');
+  it.each<[string, UrlRelease]>([
+    // Code hosting.
+    ['https://github.com/foo/bar', 'full'],
+    ['https://gist.github.com/alice/0123abcd', 'full'],
+    ['https://gitlab.com/group/project/-/issues/3', 'full'],
+    ['https://raw.githubusercontent.com/debug-js/debug/master/README.md', 'full'],
+    ['https://huggingface.co/alice/private-model', 'full'],
+    // Reference and documentation.
+    ['https://anthropic.com/news', 'full'],
+    ['https://docs.python.org/3/library/', 'full'],
+    ['https://developer.mozilla.org/en-US/', 'full'],
+    // Package-registry tarballs that lockfiles cite.
+    ['https://registry.npmjs.org/fastify/-/fastify-5.2.0.tgz', 'full'],
+    ['https://registry.yarnpkg.com/debug/-/debug-4.4.3.tgz', 'full'],
+    ['https://files.pythonhosted.org/packages/ab/cd/numpy-2.0.whl', 'full'],
+    // README badge, CI, coverage and CDN hosts.
+    ['https://img.shields.io/npm/v/debug.svg', 'full'],
+    ['https://travis-ci.org/debug-js/debug.svg?branch=master', 'full'],
+    ['https://coveralls.io/repos/github/debug-js/debug/badge.svg', 'full'],
+    ['https://badge.fury.io/js/debug.svg', 'full'],
+    ['https://cdn.jsdelivr.net/npm/debug@4/src/index.js', 'full'],
+    // A leading `www.` is ignored.
+    ['https://www.wikipedia.org/wiki/Foo', 'full'],
+    ['www.github.com/issues', 'full'],
+    // Customer consoles under a vendor domain.
+    ['https://console.aws.amazon.com/ec2/home?region=eu-west-1#Instances:', 'mask'],
+    ['https://console.anthropic.com/settings/keys', 'mask'],
+    ['https://storage.cloud.google.com/acme-private-bucket/report.pdf', 'mask'],
+    // Personal websites.
+    ['https://sindresorhus.com', 'mask'],
+    ['https://feross.org/support', 'mask'],
+    // Look-alike or private registry hosts.
+    ['https://registry.npmjs.org.attacker.io/x', 'mask'],
+    ['https://npm.acme-corp.internal/pkg/-/pkg-1.0.0.tgz', 'mask'],
+    // Unrelated hosts and malformed input.
+    ['https://acme.io/internal/dashboard', 'mask'],
+    ['https://example.com/foo', 'mask'],
+    ['not a url', 'mask'],
+    ['javascript:alert(1)', 'mask'],
+    ['', 'mask'],
+  ])('%j → %s', (url, release) => {
+    expect(urlRelease(url, POLICY)).toBe(release);
   });
 });
 
@@ -174,8 +143,12 @@ describe('dropCleanPublicUrlSpans', () => {
     expect(out.map((s) => s.text)).toEqual(['https://acme.io/internal)](']);
   });
 
-  it('keeps a multi-URL span whole when none of its URLs is public', () => {
-    const span = urlSpan('https://acme.io/a,https://corp.example/b', 0);
+  it.each([
+    ['no URL in it is public', 'https://acme.io/a,https://corp.example/b'],
+    ['it carries credentials', 'https://deploy:hunter2@python.org/org/repo.git'],
+    ['a second URL is glued inside it', 'https://python.org/x/www.acme-internal.io'],
+  ])('keeps a span whole when %s', (_why, url) => {
+    const span = urlSpan(url, 0);
     expect(dropCleanPublicUrlSpans([span], POLICY)).toEqual([span]);
   });
 
@@ -218,16 +191,6 @@ describe('dropCleanPublicUrlSpans', () => {
       ',www.private-host.io/admin,',
       'www.private-host.io/admin',
     ]);
-  });
-
-  it('never releases a URL that carries credentials', () => {
-    const span = urlSpan('https://deploy:hunter2@python.org/org/repo.git', 0);
-    expect(dropCleanPublicUrlSpans([span], POLICY)).toEqual([span]);
-  });
-
-  it('never releases a token with a second URL glued inside it', () => {
-    const span = urlSpan('https://python.org/x/www.acme-internal.io', 0);
-    expect(dropCleanPublicUrlSpans([span], POLICY)).toEqual([span]);
   });
 
   it('never judges text before the first scheme as a public URL', () => {

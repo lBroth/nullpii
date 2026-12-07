@@ -21,14 +21,11 @@ const BACKOFF_BASE_MS = 500;
 const BACKOFF_MAX_MS = 8000;
 const RETRYABLE_HTTP = new Set([408, 425, 429, 500, 502, 503, 504]);
 
-/** URL of a single file at a pinned revision on HuggingFace Hub. */
 export function fileUrl(repo: string, revision: string, file: string): string {
   return `${HF_HOST}/${repo}/resolve/${revision}/${encodeURI(file)}`;
 }
 
-/** `true` when `<destDir>/<file>` is already cached, matches its checksum
- * sidecar and, when `expectedSha` is given, has that SHA-256, so using it
- * needs no network call. */
+/** True when `<destDir>/<file>` is cached, matches its sidecar and, if given, `expectedSha`. */
 export async function isCachedFile(
   destDir: string,
   file: string,
@@ -38,19 +35,11 @@ export async function isCachedFile(
   return verified !== null && (expectedSha === undefined || verified === expectedSha);
 }
 
-/** Reports the bytes of a file received so far while it downloads, and its
- * full size when the hub names it (`content-length`). */
+/** `total` is `undefined` when the hub sends no `content-length`. */
 export type OnBytes = (received: number, total: number | undefined) => void;
 
-/**
- * Download `file` from `repo@revision` into `<destDir>/<file>` if not already
- * present and verified. Idempotent. A cached copy is used only when it
- * matches its sidecar and, when `expectedSha` is given, that SHA-256; a
- * cached copy with another hash is downloaded again. Retries transient
- * network errors with exponential backoff before surfacing
- * `ModelNotFoundError`. While a download runs, `onBytes` reports its
- * progress; a cached copy reports nothing.
- */
+/** Download `file` into `destDir` unless a verified copy is cached, retrying transient errors
+ * with exponential backoff. */
 export async function ensureFile(
   repo: string,
   revision: string,
@@ -105,7 +94,6 @@ async function retryDownload(
   throw lastErr instanceof Error ? lastErr : new ModelNotFoundError(`${url} (download failed)`);
 }
 
-/** Node fetch / DNS / socket error codes that are worth retrying. */
 const RETRYABLE_ERROR_CODES = new Set([
   'ABORT_ERR',
   'ECONNRESET',
@@ -122,8 +110,7 @@ const RETRYABLE_ERROR_CODES = new Set([
 ]);
 
 function isRetryable(err: unknown): boolean {
-  // The server sent other bytes than the pinned ones: asking again gets
-  // the same file.
+  // Asking again gets the same wrong bytes.
   if (err instanceof ShaMismatchError) return false;
   if (err instanceof ModelNotFoundError) {
     const m = err.message;
@@ -131,9 +118,7 @@ function isRetryable(err: unknown): boolean {
     if (httpMatch !== null) return RETRYABLE_HTTP.has(Number(httpMatch[1]));
     return true;
   }
-  // Network / abort errors expose either `code` or `name`; everything
-  // else (TypeError, RangeError, programmer bugs) is NOT retried — re-
-  // trying a deterministic crash is wasted budget and hides the bug.
+  // Programmer errors (TypeError, RangeError) are not retried: that would hide the bug.
   if (err instanceof Error) {
     if (err.name === 'AbortError') return true;
     const code = (err as { code?: unknown }).code;
@@ -142,23 +127,20 @@ function isRetryable(err: unknown): boolean {
   return false;
 }
 
-/** A download whose SHA-256 is not the one pinned for the file. */
 class ShaMismatchError extends ModelNotFoundError {
   constructor(url: string) {
     super(`${url} (sha mismatch)`);
   }
 }
 
-/** `content-length` as a plain byte count, else `undefined`: the header can
- * be absent (chunked transfers) or hold anything at all. */
+/** The header can be absent (chunked transfers) or hold anything at all. */
 function contentLength(res: Response): number | undefined {
   const header = res.headers.get('content-length');
   return header !== null && /^[0-9]+$/.test(header) ? Number(header) : undefined;
 }
 
-/** Download `url` to a temporary file, hashing it on the way, and move it
- * to `dest` only once its hash is known to be `expectedSha` (when given),
- * so a verified copy already at `dest` is never replaced by a bad one. */
+/** Download to a temporary file and move it to `dest` only once its hash checks out, so a good
+ * copy is never replaced by a bad one. */
 async function downloadWithTimeout(
   url: string,
   dest: string,
@@ -168,8 +150,7 @@ async function downloadWithTimeout(
 ): Promise<string> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  // Per-process, per-attempt temp name: two concurrent `sanitize()` calls on
-  // a cold cache must not interleave writes into the same `.partial` file.
+  // A unique name per attempt: concurrent cold-cache calls must not write the same file.
   const tmp = `${dest}.${process.pid}.${randomBytes(6).toString('hex')}.partial`;
   try {
     const res = await fetch(url, { signal: controller.signal });
@@ -203,9 +184,7 @@ async function downloadWithTimeout(
   }
 }
 
-/** Delete a partial download after a failed attempt. A missing file is
- * fine; any other failure is logged, and the download error that led
- * here is what the caller sees. */
+/** A cleanup failure is only logged: the download error is what the caller must see. */
 async function removePartial(path: string): Promise<void> {
   try {
     await unlink(path);
@@ -216,8 +195,7 @@ async function removePartial(path: string): Promise<void> {
   }
 }
 
-/** The SHA-256 of `file` when it exists and matches its checksum sidecar,
- * else `null`. */
+/** The SHA-256 of `file` when it matches its sidecar, else `null`. */
 async function verifiedSha(file: string): Promise<string | null> {
   const sidecar = `${file}${SHA_SUFFIX}`;
   if (!existsSync(file) || !existsSync(sidecar)) return null;
@@ -226,7 +204,7 @@ async function verifiedSha(file: string): Promise<string | null> {
   return (await sha256File(file)) === expected ? expected : null;
 }
 
-/** SHA-256 of a file, streamed: the ONNX graphs are 0.6–1.2 GB. */
+/** Streamed: the ONNX graphs are 0.6-1.2 GB. */
 export async function sha256File(file: string): Promise<string> {
   const hash = createHash('sha256');
   await pipeline(createReadStream(file), hash);

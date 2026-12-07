@@ -1,8 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_RECOGNIZERS } from '../src/defaults.js';
 import { runRecognizers } from '../src/recognizers.js';
 import type { PiiSpan, Recognizer } from '../src/types/index.js';
+import { defaultRecognizer, pemMarker } from './helpers.js';
+
+/** Spans of the default recognizer `id` alone on `text`. */
+const runOne = (id: string, text: string): PiiSpan[] =>
+  runRecognizers(text, [defaultRecognizer(id)], []);
+/** A runner returning the matched texts of the default recognizer `id`. */
+const textsOf =
+  (id: string) =>
+  (text: string): string[] =>
+    runOne(id, text).map((s) => s.text);
 
 const awsKey: Recognizer = {
   id: 'aws-access-key',
@@ -44,10 +55,8 @@ describe('runRecognizers', () => {
   });
 
   it('high-confidence recognizers (≥0.9) emit even when overlapping ML output', () => {
-    // ML mislabels (e.g., narrative adapter classifies an AWS key as
-    // `account_number`); the regex's `secret` label at 0.99 must still
-    // be emitted so cross-label dedupe in `nullpii.ts` can pick the
-    // correct label.
+    // The ML span may carry the wrong label; cross-label dedupe in
+    // `nullpii.ts` needs the recognizer's span to pick the right one.
     const text = 'AKIAIOSFODNN7EXAMPLE';
     const existing: PiiSpan[] = [
       { label: 'account_number', start: 0, end: 20, score: 0.6, text: 'AKIAIOSFODNN7EXAMPLE' },
@@ -71,18 +80,13 @@ describe('runRecognizers', () => {
     expect(runRecognizers(text, [lowConf], existing)).toHaveLength(0);
   });
 
-  it('honours validate() — Luhn rejects an invalid 16-digit string', () => {
-    const text = 'card 1234567812345678 charged';
-    expect(luhn('1234567812345678')).toBe(false);
-    expect(runRecognizers(text, [luhnCard], [])).toHaveLength(0);
-  });
-
-  it('honours validate() — Luhn accepts a valid 16-digit string', () => {
-    const text = 'card 4242424242424242 charged';
-    expect(luhn('4242424242424242')).toBe(true);
-    const spans = runRecognizers(text, [luhnCard], []);
-    expect(spans).toHaveLength(1);
-    expect(spans[0]?.label).toBe('account_number');
+  it.each([
+    ['1234567812345678', false],
+    ['4242424242424242', true],
+  ])('honours validate(): Luhn on %s is %s', (digits, valid) => {
+    expect(luhn(digits)).toBe(valid);
+    const spans = runRecognizers(`card ${digits} charged`, [luhnCard], []);
+    expect(spans.map((s) => s.label)).toEqual(valid ? ['account_number'] : []);
   });
 
   it('finds multiple non-overlapping matches in one pass', () => {
@@ -97,10 +101,8 @@ describe('runRecognizers', () => {
     expect(spans).toHaveLength(3);
   });
 
-  // Validator-passing matches emit a score above plausible ML softmax
-  // (~0.99998 for GLiNER) so cross-label IoU dedupe in nullpii.ts picks
-  // the recognizer's label, not an ML mislabel (e.g. spaced IBAN tagged
-  // `private_address`).
+  // Above GLiNER's top softmax (~0.99998), so cross-label dedupe keeps the
+  // validated label over an ML mislabel.
   it('boosts emitted score above ML softmax for validator-passing matches', () => {
     const validatedReco: Recognizer = {
       id: 'validated',
@@ -127,12 +129,7 @@ describe('runRecognizers', () => {
     expect(spans[0]?.score).toBe(0.95);
   });
 
-  // Fast-path (indexOf prefix scan) must emit the same span set as the
-  // pure-regex slow path across DEFAULT_RECOGNIZERS.
-  it('fast-path and slow-path produce identical spans across DEFAULT_RECOGNIZERS', async () => {
-    const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-    // Curated corpus exercising both anchored prefixes and structural
-    // patterns; mix in negatives + noise to flush boundary handling.
+  it('fast-path and slow-path produce identical spans across DEFAULT_RECOGNIZERS', () => {
     const corpus = [
       'leak: AKIAIOSFODNN7EXAMPLE rotate now',
       'token: ghp_AbCdEfGhIjKlMnOpQrStUvWxYz1234567890',
@@ -149,22 +146,12 @@ describe('runRecognizers', () => {
       'private 10.0.0.1 (RFC1918) and 224.0.0.1 (multicast)',
       'email john@acme.io and 12345 67890 noise',
       'no PII here just words and numbers 99999999',
-      // boundary stress: prefix appears mid-word (should NOT trigger)
       'mid-word XAKIAIOSFODNN7EXAMPLE',
-      // adjacent placeholders
       'AKIAIOSFODNN7EXAMPLE and AKIAIOSFODNN7EXAMPLB rotate',
     ].join('\n\n');
 
-    // Slow-path reference: run each recognizer independently.
-    const referenceSpans: PiiSpan[] = [];
-    for (const r of DEFAULT_RECOGNIZERS) {
-      referenceSpans.push(...runRecognizers(corpus, [r], []));
-    }
-
-    // Fast + slow combined (current implementation):
+    const referenceSpans = DEFAULT_RECOGNIZERS.flatMap((r) => runRecognizers(corpus, [r], []));
     const actualSpans = runRecognizers(corpus, DEFAULT_RECOGNIZERS, []);
-
-    // Sort by (start, end, label) for stable comparison.
     const sort = (arr: PiiSpan[]) =>
       [...arr].sort(
         (a, b) =>
@@ -173,32 +160,22 @@ describe('runRecognizers', () => {
     expect(sort(actualSpans)).toEqual(sort(referenceSpans));
   });
 
-  // F-28 regression. MAC addresses used to ride on the `private_ip` label
-  // even though they identify hardware, not network endpoints. The
-  // dedicated `private_mac` label keeps grouping accurate for consumers
-  // that bucket spans by label.
-  it('emits the core:mac recognizer span with the private_mac label', async () => {
-    const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-    const mac = DEFAULT_RECOGNIZERS.find((r) => r.id === 'core:mac');
-    expect(mac).toBeDefined();
-    expect(mac?.label).toBe('private_mac');
-    const spans = runRecognizers('mac 01:23:45:67:89:ab end', mac ? [mac] : [], []);
+  // A MAC identifies hardware, not a network endpoint: not `private_ip`.
+  it('emits the core:mac recognizer span with the private_mac label', () => {
+    expect(defaultRecognizer('core:mac').label).toBe('private_mac');
+    const spans = runOne('core:mac', 'mac 01:23:45:67:89:ab end');
     expect(spans).toHaveLength(1);
     expect(spans[0]?.label).toBe('private_mac');
   });
 
-  it('catches an omocodic or lowercase codice fiscale, not a camelCase identifier', async () => {
-    const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-    const cf = DEFAULT_RECOGNIZERS.find((r) => r.id === 'core:cf-italy');
-    expect(cf).toBeDefined();
-    const run = (text: string) => runRecognizers(text, cf ? [cf] : [], []);
+  it('catches an omocodic or lowercase codice fiscale, not a camelCase identifier', () => {
+    const run = (text: string) => runOne('core:cf-italy', text);
     expect(run('codice fiscale RSSMRA85T10A56NH, grazie')).toHaveLength(1);
     expect(run('cf: rssmra85t10a562s')).toHaveLength(1);
     expect(run('const RssMra85T10a562S = 1')).toHaveLength(0);
   });
 
-  it('catches a Partita IVA after its keyword or with the IT prefix, never bare digits', async () => {
-    const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
+  it('catches a Partita IVA after its keyword or with the IT prefix, never bare digits', () => {
     const piva = DEFAULT_RECOGNIZERS.filter((r) => r.id.startsWith('core:piva-italy'));
     expect(piva).toHaveLength(2);
     const run = (text: string) => runRecognizers(text, piva, []);
@@ -218,43 +195,30 @@ describe('runRecognizers', () => {
   });
 
   describe('credential recognizers (cloud / payments / chat)', () => {
-    it('catches an AWS secret access key only when canonically hinted', async () => {
-      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-      const r = DEFAULT_RECOGNIZERS.find((r) => r.id === 'core:aws-secret-key-hinted');
-      expect(r).toBeDefined();
+    it('catches an AWS secret access key only when canonically hinted', () => {
       const key = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY';
       const hinted = `config: aws_secret_access_key=${key} done`;
       const unhinted = `random base64 ${key} no anchor`;
-      expect(runRecognizers(hinted, r ? [r] : [], []).length).toBeGreaterThanOrEqual(1);
-      expect(runRecognizers(unhinted, r ? [r] : [], []).length).toBe(0);
+      expect(runOne('core:aws-secret-key-hinted', hinted).length).toBeGreaterThanOrEqual(1);
+      expect(runOne('core:aws-secret-key-hinted', unhinted).length).toBe(0);
     });
 
-    it('catches an Azure storage AccountKey fragment', async () => {
-      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-      const r = DEFAULT_RECOGNIZERS.find((r) => r.id === 'core:azure-connection-string');
-      expect(r).toBeDefined();
+    it('catches an Azure storage AccountKey fragment', () => {
       const conn =
         'DefaultEndpointsProtocol=https;AccountName=foo;AccountKey=' +
         'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN12==;EndpointSuffix=core.windows.net';
-      const spans = runRecognizers(conn, r ? [r] : [], []);
+      const spans = runOne('core:azure-connection-string', conn);
       expect(spans).toHaveLength(1);
       expect(spans[0]?.label).toBe('secret');
     });
 
-    it('catches a Stripe live secret key, ignores a test key', async () => {
-      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-      const r = DEFAULT_RECOGNIZERS.find((r) => r.id === 'core:stripe-live-key');
-      expect(r).toBeDefined();
+    it('catches a Stripe live secret key, ignores a test key', () => {
       const live = 'sk_live_aBcDeFgHiJkLmNoPqRsTuVwXyZ';
       const test = 'sk_test_aBcDeFgHiJkLmNoPqRsTuVwXyZ';
-      expect(runRecognizers(`KEY=${live} ok`, r ? [r] : [], [])).toHaveLength(1);
-      expect(runRecognizers(`KEY=${test} ok`, r ? [r] : [], [])).toHaveLength(0);
+      expect(runOne('core:stripe-live-key', `KEY=${live} ok`)).toHaveLength(1);
+      expect(runOne('core:stripe-live-key', `KEY=${test} ok`)).toHaveLength(0);
     });
 
-    // Markers and blocks are built from parts so the source never holds a
-    // PEM marker (the secret scanner would flag it); the body is a fixed fake.
-    const pemMarker = (word: 'BEGIN' | 'END', label: string): string =>
-      `${'-'.repeat(5)}${word} ${label}${'-'.repeat(5)}`;
     const pemBlock = (label: string, footLabel = label): string =>
       [
         pemMarker('BEGIN', label),
@@ -264,10 +228,7 @@ describe('runRecognizers', () => {
         pemMarker('END', footLabel),
       ].join('\n');
 
-    it('catches a PEM private key block whatever its key type', async () => {
-      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-      const r = DEFAULT_RECOGNIZERS.find((r) => r.id === 'core:pem-private-key');
-      expect(r).toBeDefined();
+    it('catches a PEM private key block whatever its key type', () => {
       for (const label of [
         'PRIVATE KEY',
         'ENCRYPTED PRIVATE KEY',
@@ -280,7 +241,7 @@ describe('runRecognizers', () => {
         'TSS2 PRIVATE KEY',
       ]) {
         const block = pemBlock(label);
-        const spans = runRecognizers(`key:\n${block}\nend`, r ? [r] : [], []);
+        const spans = runOne('core:pem-private-key', `key:\n${block}\nend`);
         expect(
           spans.map((s) => [s.label, s.text]),
           label,
@@ -288,10 +249,7 @@ describe('runRecognizers', () => {
       }
     });
 
-    it('leaves a PEM header alone when its END line does not match', async () => {
-      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-      const r = DEFAULT_RECOGNIZERS.find((r) => r.id === 'core:pem-private-key');
-      expect(r).toBeDefined();
+    it('leaves a PEM header alone when its END line does not match', () => {
       for (const [head, foot] of [
         ['PRIVATE KEY', 'RSA PRIVATE KEY'],
         ['RSA PRIVATE KEY', 'PRIVATE KEY'],
@@ -300,160 +258,140 @@ describe('runRecognizers', () => {
         ['CERTIFICATE', 'CERTIFICATE'],
       ] satisfies [string, string][]) {
         const text = pemBlock(head, foot);
-        expect(runRecognizers(text, r ? [r] : [], []), `${head} / ${foot}`).toHaveLength(0);
+        expect(runOne('core:pem-private-key', text), `${head} / ${foot}`).toHaveLength(0);
       }
     });
 
-    it('matches each PEM block on its own, never the text between two', async () => {
-      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-      const r = DEFAULT_RECOGNIZERS.find((r) => r.id === 'core:pem-private-key');
-      expect(r).toBeDefined();
+    it('matches each PEM block on its own, never the text between two', () => {
       const first = pemBlock('PRIVATE KEY');
       const second = pemBlock('PRIVATE KEY');
       const text = `${first}\nthen mail bob@acme-mail.io the second:\n${second}`;
-      const spans = runRecognizers(text, r ? [r] : [], []);
+      const spans = runOne('core:pem-private-key', text);
       expect(spans.map((s) => [s.start, s.text])).toEqual([
         [0, first],
         [text.length - second.length, second],
       ]);
     });
 
-    it('a truncated PEM header takes no later block or text with it', async () => {
-      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-      const r = DEFAULT_RECOGNIZERS.find((r) => r.id === 'core:pem-private-key');
-      expect(r).toBeDefined();
+    it('a truncated PEM header takes no later block or text with it', () => {
       const block = pemBlock('PRIVATE KEY');
       const text = `${pemMarker('BEGIN', 'PRIVATE KEY')}\n${'Q'.repeat(40)}\n\nsorry, cut. Again:\n${block}`;
-      const spans = runRecognizers(text, r ? [r] : [], []);
+      const spans = runOne('core:pem-private-key', text);
       expect(spans.map((s) => [s.start, s.text])).toEqual([[text.length - block.length, block]]);
     });
 
-    it('leaves text that only names the PEM markers readable', async () => {
-      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-      const r = DEFAULT_RECOGNIZERS.find((r) => r.id === 'core:pem-private-key');
-      expect(r).toBeDefined();
+    it('leaves text that only names the PEM markers readable', () => {
       const head = pemMarker('BEGIN', 'PRIVATE KEY');
       const foot = pemMarker('END', 'PRIVATE KEY');
       for (const text of [
         `Paste the key between ${head} and ${foot} lines.`,
         `const HEAD = "${head}";\nconst user = "alice";\nconst FOOT = "${foot}";`,
       ]) {
-        expect(runRecognizers(text, r ? [r] : [], []), text).toHaveLength(0);
+        expect(runOne('core:pem-private-key', text), text).toHaveLength(0);
       }
     });
 
-    // A partial block: a fake 64-character body line with digits, built
-    // like the markers above.
+    // A fake 64-character body line with digits.
     const pemLine = 'Q1'.repeat(32);
-    const partial = async () => {
-      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-      const r = DEFAULT_RECOGNIZERS.find((x) => x.id === 'core:pem-private-key-partial');
-      expect(r).toBeDefined();
-      return (text: string) => runRecognizers(text, r ? [r] : [], []).map((s) => s.text);
-    };
+    const partial = textsOf('core:pem-private-key-partial');
 
-    it('catches a PEM header and the body lines after it when the trailer is cut off', async () => {
-      const run = await partial();
+    it('catches a PEM header and the body lines after it when the trailer is cut off', () => {
       const head = pemMarker('BEGIN', 'RSA PRIVATE KEY');
       for (const sep of ['\n', '\r\n', '\\n', ' ']) {
         const block = [head, pemLine, pemLine, pemLine.slice(0, 20)].join(sep);
-        expect(run(`key = "${block}`), JSON.stringify(sep)).toEqual([block]);
+        expect(partial(`key = "${block}`), JSON.stringify(sep)).toEqual([block]);
       }
       // A short last line counts only when its padding ends the body.
       const padded = [head, pemLine, 'QQ=='].join('\n');
-      expect(run(`${padded}\nnext`)).toEqual([padded]);
+      expect(partial(`${padded}\nnext`)).toEqual([padded]);
       const heredoc = [head, pemLine, pemLine].join('\n');
-      expect(run(`cat > id <<EOF\n${heredoc}\nEOF\nchmod 600 id\n`)).toEqual([heredoc]);
+      expect(partial(`cat > id <<EOF\n${heredoc}\nEOF\nchmod 600 id\n`)).toEqual([heredoc]);
     });
 
-    it('catches PEM body lines and the trailer when the header is cut off', async () => {
-      const run = await partial();
+    it('catches PEM body lines and the trailer when the header is cut off', () => {
       const foot = pemMarker('END', 'PRIVATE KEY');
       for (const sep of ['\n', '\r\n', '\\n', ' ']) {
         const block = [pemLine.slice(30), pemLine, 'QQQ', foot].join(sep);
-        expect(run(`${block}${sep}tail`), JSON.stringify(sep)).toEqual([block]);
+        expect(partial(`${block}${sep}tail`), JSON.stringify(sep)).toEqual([block]);
       }
       // The first visible line can follow other text on its line.
       const block = [pemLine, pemLine, foot].join('\n');
-      expect(run(`  "private_key": "${block}`)).toEqual([block]);
+      expect(partial(`  "private_key": "${block}`)).toEqual([block]);
     });
 
-    it('masks the short piece of a line where the text cuts a PEM block off', async () => {
-      const run = await partial();
+    it('masks the short piece of a line where the text cuts a PEM block off', () => {
       const head = pemMarker('BEGIN', 'PRIVATE KEY');
       const foot = pemMarker('END', 'PRIVATE KEY');
       // Trailer cut off: the last piece ends the text, the string or the
       // indented block holding the key.
       for (const piece of ['Q1w', 'QQQQQQQQQQQQQqQ', 'a+b/9', 'aBc', 'Ab3dE']) {
         const block = [head, pemLine, pemLine, piece].join('\n');
-        expect(run(block), piece).toEqual([block]);
+        expect(partial(block), piece).toEqual([block]);
       }
       // A final newline still ends the text.
       for (const end of ['\n', '\r\n', '\n  \n']) {
         const block = [head, pemLine, 'Ab3'].join('\n');
-        expect(run(`${block}${end}`), JSON.stringify(end)).toEqual([block]);
+        expect(partial(`${block}${end}`), JSON.stringify(end)).toEqual([block]);
         const tail = ['Ab3', pemLine, foot].join('\n');
-        expect(run(`${end}${tail}`), JSON.stringify(end)).toEqual([tail]);
+        expect(partial(`${end}${tail}`), JSON.stringify(end)).toEqual([tail]);
       }
       const escaped = [head, pemLine, 'Q1w'].join('\\n');
-      expect(run(`{"key": "${escaped}"}`)).toEqual([escaped]);
+      expect(partial(`{"key": "${escaped}"}`)).toEqual([escaped]);
       // A literal line break before the closing quote still ends the string.
       for (const lineBreak of ['\\n', '\\r\\n']) {
-        expect(run(`{"key": "${escaped}${lineBreak}"}`), lineBreak).toEqual([escaped]);
+        expect(partial(`{"key": "${escaped}${lineBreak}"}`), lineBreak).toEqual([escaped]);
       }
       const yamlEnd = [`  ${head}`, `  ${pemLine}`, '  Ab1/c'].join('\n');
-      expect(run(`key: |\n${yamlEnd}\nnext: x`)).toEqual([yamlEnd.trimStart()]);
+      expect(partial(`key: |\n${yamlEnd}\nnext: x`)).toEqual([yamlEnd.trimStart()]);
       // Header cut off: the first piece starts the text, the string or the
       // indented block holding the key.
       for (const piece of ['w9X', 'qQQQQQQQQQQQQQQ', '+b/']) {
         const block = [piece, pemLine, foot].join('\n');
-        expect(run(block), piece).toEqual([block]);
+        expect(partial(block), piece).toEqual([block]);
       }
       const indented = ['  Ab1', `  ${pemLine}`, `  ${foot}`].join('\n');
-      expect(run(`key: |\n${indented}`)).toEqual([indented.trimStart()]);
+      expect(partial(`key: |\n${indented}`)).toEqual([indented.trimStart()]);
       const atEdge = ['  bCd', `  ${pemLine}`, `  ${foot}`].join('\n');
-      expect(run(atEdge)).toEqual([atEdge.trimStart()]);
+      expect(partial(atEdge)).toEqual([atEdge.trimStart()]);
     });
 
-    it('leaves a short line or word next to a cut-off PEM block readable', async () => {
-      const run = await partial();
+    it('leaves a short line or word next to a cut-off PEM block readable', () => {
       const head = pemMarker('BEGIN', 'PRIVATE KEY');
       const foot = pemMarker('END', 'PRIVATE KEY');
       const body = [head, pemLine, pemLine].join('\n');
-      expect(run(`${body}\nEOF\nls`)).toEqual([body]);
-      expect(run(`cat > k <<EOF2\n${body}\nEOF2\nls`)).toEqual([body]);
-      expect(run(`${body}\n2024-01-01 10:00 next`)).toEqual([body]);
+      expect(partial(`${body}\nEOF\nls`)).toEqual([body]);
+      expect(partial(`cat > k <<EOF2\n${body}\nEOF2\nls`)).toEqual([body]);
+      expect(partial(`${body}\n2024-01-01 10:00 next`)).toEqual([body]);
       // A piece followed by other lines is not told from text: left in clear.
-      expect(run(`${body}\nAb1/cd\n[log truncated]`)).toEqual([body]);
+      expect(partial(`${body}\nAb1/cd\n[log truncated]`)).toEqual([body]);
       const flat = [head, pemLine, pemLine].join(' ');
-      expect(run(`${flat} v2 is the key`)).toEqual([flat]);
+      expect(partial(`${flat} v2 is the key`)).toEqual([flat]);
       // Nor a word on the line of a flattened key, at the edge of the text too.
       for (const word of ['ok', 'v2', 'ok\n']) {
-        expect(run(`${flat} ${word}`), word).toEqual([flat]);
+        expect(partial(`${flat} ${word}`), word).toEqual([flat]);
       }
       const flatTail = [pemLine, pemLine, foot].join(' ');
-      expect(run(`ok ${flatTail}`)).toEqual([flatTail]);
-      expect(run(`${[head, pemLine, 'Ab3', foot].join(' ')}`).length).toBe(0);
+      expect(partial(`ok ${flatTail}`)).toEqual([flatTail]);
+      expect(partial(`${[head, pemLine, 'Ab3', foot].join(' ')}`).length).toBe(0);
       const tail = [pemLine, foot].join('\n');
-      expect(run(`Build OK\nDone\n${tail}`)).toEqual([tail]);
-      expect(run(`ls -la\nv2\n${tail}`)).toEqual([tail]);
+      expect(partial(`Build OK\nDone\n${tail}`)).toEqual([tail]);
+      expect(partial(`ls -la\nv2\n${tail}`)).toEqual([tail]);
       // At the edge of the text, a word of one case or a capitalised one
       // is text too.
       for (const word of ['done', 'Yes', 'Next', 'The']) {
-        expect(run(`${word}\n${tail}`), word).toEqual([tail]);
-        expect(run(`${body}\n${word}`), word).toEqual([body]);
+        expect(partial(`${word}\n${tail}`), word).toEqual([tail]);
+        expect(partial(`${body}\n${word}`), word).toEqual([body]);
       }
       // A version tag, or a piece of one or two characters, is text there too.
       for (const word of ['v2', 'v1.2', 'V10', '12', 'ok']) {
-        expect(run(`${word}\n${tail}`), word).toEqual([tail]);
+        expect(partial(`${word}\n${tail}`), word).toEqual([tail]);
       }
-      expect(run(`${body}\ndone\n`)).toEqual([body]);
-      expect(run(`${body}\nEOF`)).toEqual([body]);
-      expect(run(`at 10:00:01\n${tail}`)).toEqual([tail]);
+      expect(partial(`${body}\ndone\n`)).toEqual([body]);
+      expect(partial(`${body}\nEOF`)).toEqual([body]);
+      expect(partial(`at 10:00:01\n${tail}`)).toEqual([tail]);
     });
 
-    it('walks an indented block, its encryption headers and an armor blank line', async () => {
-      const run = await partial();
+    it('walks an indented block, its encryption headers and an armor blank line', () => {
       const encrypted = [
         pemMarker('BEGIN', 'RSA PRIVATE KEY'),
         'Proc-Type: 4,ENCRYPTED',
@@ -464,13 +402,12 @@ describe('runRecognizers', () => {
       ];
       const yaml = encrypted.map((l) => (l === '' ? l : `    ${l}`)).join('\n');
       const text = `tls:\n  key: |\n${yaml}\n  cert: ${pemLine}\n`;
-      expect(run(text)).toEqual([yaml.trimStart()]);
+      expect(partial(text)).toEqual([yaml.trimStart()]);
       const armor = [pemMarker('BEGIN', 'PGP PRIVATE KEY BLOCK'), '', pemLine, pemLine].join('\n');
-      expect(run(armor)).toEqual([armor]);
+      expect(partial(armor)).toEqual([armor]);
     });
 
-    it('leaves a whole PEM block to the full-block recognizer', async () => {
-      const run = await partial();
+    it('leaves a whole PEM block to the full-block recognizer', () => {
       for (const sep of ['\n', '\\n', ' ']) {
         const block = [
           pemMarker('BEGIN', 'EC PRIVATE KEY'),
@@ -478,12 +415,11 @@ describe('runRecognizers', () => {
           'QQ==',
           pemMarker('END', 'EC PRIVATE KEY'),
         ].join(sep);
-        expect(run(`k: ${block}`), JSON.stringify(sep)).toEqual([]);
+        expect(partial(`k: ${block}`), JSON.stringify(sep)).toEqual([]);
       }
     });
 
-    it('leaves PEM markers with no key material after or before them readable', async () => {
-      const run = await partial();
+    it('leaves PEM markers with no key material after or before them readable', () => {
       const head = pemMarker('BEGIN', 'PRIVATE KEY');
       const foot = pemMarker('END', 'PRIVATE KEY');
       for (const text of [
@@ -494,16 +430,13 @@ describe('runRecognizers', () => {
         `${head}\nQQQQQQQQQQQQQQQQQQQQQQQQ\n`,
         `${pemMarker('BEGIN', 'CERTIFICATE')}\n${pemLine}\n${pemLine}`,
       ]) {
-        expect(run(text), text).toEqual([]);
+        expect(partial(text), text).toEqual([]);
       }
     });
 
-    it('catches a Slack token (xoxa / xoxb / xoxp / xoxr / xoxs)', async () => {
-      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-      const r = DEFAULT_RECOGNIZERS.find((r) => r.id === 'core:slack-token');
-      expect(r).toBeDefined();
+    it('catches a Slack token (xoxa / xoxb / xoxp / xoxr / xoxs)', () => {
       const corpus = 'bot xoxb-1234567890-abcdefghijklmn user xoxp-1234567890-abcdef';
-      const spans = runRecognizers(corpus, r ? [r] : [], []);
+      const spans = runOne('core:slack-token', corpus);
       expect(spans.length).toBeGreaterThanOrEqual(2);
     });
   });
@@ -513,15 +446,9 @@ describe('runRecognizers', () => {
     // for the secret scanner to flag.
     const password = ['hunter', '2-', 'Fake9'].join('');
     const token = ['fakeTok', '0123456789', 'abcdefXYZ'].join('');
-    const only = async (id: string) => {
-      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-      const r = DEFAULT_RECOGNIZERS.find((x) => x.id === id);
-      expect(r).toBeDefined();
-      return (text: string) => runRecognizers(text, r ? [r] : [], []).map((s) => s.text);
-    };
 
-    it('masks only the password of a URL userinfo, whatever the scheme', async () => {
-      const run = await only('core:url-userinfo-password');
+    it('masks only the password of a URL userinfo, whatever the scheme', () => {
+      const run = textsOf('core:url-userinfo-password');
       for (const url of [
         `postgres://app:${password}@db.example:5432/app`,
         `nats-route://route:${password}@nats.example:6222`,
@@ -532,28 +459,28 @@ describe('runRecognizers', () => {
       }
     });
 
-    it('masks a userinfo password that only starts like a placeholder', async () => {
-      const run = await only('core:url-userinfo-password');
+    it('masks a userinfo password that only starts like a placeholder', () => {
+      const run = textsOf('core:url-userinfo-password');
       for (const value of ['mydog1990x', 'Theodore1987', 'some1-pass2x', 'mymonkey', 'TheBypass']) {
         expect(run(`postgres://app:${value}@db.example/app`), value).toEqual([value]);
       }
     });
 
-    it('masks a userinfo password up to the last @ before the host', async () => {
-      const run = await only('core:url-userinfo-password');
+    it('masks a userinfo password up to the last @ before the host', () => {
+      const run = textsOf('core:url-userinfo-password');
       const withAt = ['p', '@', 'ssw0rd-Fake9'].join('');
       const twoAts = ['ab', '@', 'cd#ef', '@', 'gh1'].join('');
       expect(run(`postgres://app:${withAt}@db.internal/x`)).toEqual([withAt]);
       expect(run(`amqp://bus:${twoAts}@mq.example:5672`)).toEqual([twoAts]);
       expect(run(`redis://:${withAt}@cache.example?mail=ops@team.example`)).toEqual([withAt]);
       expect(run(`ftp://app:${password}@files.example/inbox@2024`)).toEqual([password]);
-      // An @ then a host and a : ends the userinfo there: the first @ does, as before.
+      // An @ then a host and a : ends the userinfo at that first @.
       expect(run('amqp://bus:ab@cd:ef@gh1@mq.example')).toEqual(['ab']);
       const pw = ['Xy9Kq2', 'Lm'].join('');
       expect(run(`git+ssh://u:${pw}@host:repo@v1.2`)).toEqual([pw]);
       // When the password read is no literal, the one up to the first @ is.
       expect(run(`pg://u:${pw}@your_password_here@db.example/x`)).toEqual([pw]);
-      // A user name may hold # or ?, as before.
+      // A user name may hold # or ?.
       for (const user of ['user#1', 'us?er']) {
         expect(run(`ftp://${user}:${pw}@host.example/x`), user).toEqual([pw]);
       }
@@ -572,8 +499,8 @@ describe('runRecognizers', () => {
       expect(run(`postgres://u:${pw}@db\\tother@x.example`)).toEqual([pw]);
     });
 
-    it('masks a userinfo password with an unencoded # or ?, and no query after a host', async () => {
-      const run = await only('core:url-userinfo-password');
+    it('masks a userinfo password with an unencoded # or ?, and no query after a host', () => {
+      const run = textsOf('core:url-userinfo-password');
       const hash = ['Tr0ub', '4dor#', '3Fake'].join('');
       const question = ['abc', '?', '123xyz'].join('');
       const both = ['S3cr', '#t?', 'Pw'].join('');
@@ -589,7 +516,7 @@ describe('runRecognizers', () => {
       ]) {
         expect(run(url), url).toEqual([]);
       }
-      // A port then a query reads as a password, as before 0.6.0: digits then
+      // A port then a query reads as a password: digits then
       // `?` cannot be told from one (`app:12345?a=Hunter2@db`).
       expect(run('https://host.example:8080?email=a@b.example')).toEqual(['8080?email=a']);
       for (const pw of [
@@ -603,8 +530,8 @@ describe('runRecognizers', () => {
       }
     });
 
-    it('ends a userinfo password at a host and what ends an authority, however far the text runs', async () => {
-      const run = await only('core:url-userinfo-password');
+    it('ends a userinfo password at a host and what ends an authority, however far the text runs', () => {
+      const run = textsOf('core:url-userinfo-password');
       const pw = ['s3cret', 'Pw9'].join('');
       expect(run(`redis://:${pw}@cache:6379,${'a'.repeat(260)}`)).toEqual([pw]);
       const env = `REDIS=redis://:${pw}@cache:6379${'\\nKEY_AAAA=valuevaluevalue'.repeat(14)}\\nEND`;
@@ -613,10 +540,10 @@ describe('runRecognizers', () => {
       expect(run(`"env":"DB=postgres://u:${pw}@db\\nADMIN=ops@corp.example\\nX=1"`)).toEqual([pw]);
       expect(run(`postgres://u:${pw}@host.example?to=a@b.example`)).toEqual([pw]);
       expect(run(`postgres://u:${pw}@[::1]:5432/app`)).toEqual([pw]);
-      // With no host after any @ in reach, the first @ ends it, as before.
+      // With no host after any @ in reach, the first @ ends it.
       const comma = ['p,ss', 'Word9'].join('');
       expect(run(`postgres://u:${comma}@db`)).toEqual([comma]);
-      // With no host after an @ in reach, the reading before 0.6.0 applies,
+      // With no host after an @ in reach, the password runs to that @,
       // escaped line breaks included: a password may hold a literal \n.
       expect(run(`postgres://u:${pw}\\nX=a@b.example`)).toEqual([`${pw}\\nX=a`]);
       for (const raw of [
@@ -629,8 +556,8 @@ describe('runRecognizers', () => {
       }
     });
 
-    it('leaves a userinfo password that is a reference or a mask readable', async () => {
-      const run = await only('core:url-userinfo-password');
+    it('leaves a userinfo password that is a reference or a mask readable', () => {
+      const run = textsOf('core:url-userinfo-password');
       for (const url of [
         'postgres://app:${DB_PASSWORD}@db.example/app',
         'postgres://app:$PGPASSWORD@db.example/app',
@@ -647,8 +574,8 @@ describe('runRecognizers', () => {
       }
     });
 
-    it('masks a Basic credential only when it decodes to user:password', async () => {
-      const run = await only('core:basic-auth');
+    it('masks a Basic credential only when it decodes to user:password', () => {
+      const run = textsOf('core:basic-auth');
       const basic = Buffer.from(`alice:${password}`).toString('base64');
       expect(run(`Authorization: Basic ${basic}`)).toEqual([basic]);
       expect(run(`-H 'authorization: basic ${basic}'`)).toEqual([basic]);
@@ -663,8 +590,8 @@ describe('runRecognizers', () => {
       }
     });
 
-    it('masks a Bearer token, a path-shaped one included, not a word or a template', async () => {
-      const run = await only('core:bearer-token');
+    it('masks a Bearer token, a path-shaped one included, not a word or a template', () => {
+      const run = textsOf('core:bearer-token');
       expect(run(`Authorization: Bearer ${token}`)).toEqual([token]);
       expect(run(`curl -H "authorization: bearer ${token}=" ...`)).toEqual([`${token}=`]);
       for (const text of [
@@ -681,8 +608,8 @@ describe('runRecognizers', () => {
       expect(run(`Authorization: Bearer ${slashed}`)).toEqual([slashed]);
     });
 
-    it('masks an unsigned or signature-less JWT', async () => {
-      const run = await only('core:jwt-unsigned');
+    it('masks an unsigned or signature-less JWT', () => {
+      const run = textsOf('core:jwt-unsigned');
       const b64url = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
       const jwt = `${b64url({ alg: 'none' })}.${b64url({ sub: 'user-1', iat: 1 })}`;
       expect(run(`token=${jwt}.`)).toEqual([`${jwt}.`]);
@@ -690,8 +617,8 @@ describe('runRecognizers', () => {
       expect(run('eyJhbGciOiJub25lIn0 alone')).toEqual([]);
     });
 
-    it('masks a base64 Docker registry config', async () => {
-      const run = await only('core:docker-config-auth');
+    it('masks a base64 Docker registry config', () => {
+      const run = textsOf('core:docker-config-auth');
       const auth = Buffer.from(`ci:${password}`).toString('base64');
       const auths = { auths: { 'registry.example': { auth } } };
       for (const json of [
@@ -715,8 +642,8 @@ describe('runRecognizers', () => {
       expect(run(`config: ${other}`)).toEqual([]);
     });
 
-    it('masks a base64 Docker registry config wrapped at 76 or 64 characters, every line', async () => {
-      const run = await only('core:docker-config-auth');
+    it('masks a base64 Docker registry config wrapped at 76 or 64 characters, every line', () => {
+      const run = textsOf('core:docker-config-auth');
       const auth = Buffer.from(`ci:${password}`).toString('base64');
       const auths = { auths: { 'registry.example': { auth }, 'mirror.example': { auth } } };
       const blob = Buffer.from(JSON.stringify(auths, null, 2)).toString('base64');
@@ -743,9 +670,9 @@ describe('runRecognizers', () => {
       expect(run(`${oneLine}\nQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=`)).toEqual([oneLine]);
     });
 
-    it('finds no IPv6 address inside an AWS ARN, and still finds one elsewhere', async () => {
-      const compressed = await only('core:ipv6-compressed');
-      const full = await only('core:ipv6-full');
+    it('finds no IPv6 address inside an AWS ARN, and still finds one elsewhere', () => {
+      const compressed = textsOf('core:ipv6-compressed');
+      const full = textsOf('core:ipv6-full');
       for (const arn of [
         'arn:aws:iam::123456789012:role/x',
         'arn:aws:s3:::bucket',
@@ -756,14 +683,12 @@ describe('runRecognizers', () => {
         expect(compressed(arn), arn).toEqual([]);
       }
       expect(full('arn:aws:svc:region:1:2:3:4:5:6:7:8')).toEqual([]);
-      // Not a partition: read as before.
+      // Not an AWS partition: still an address.
       expect(compressed('arn:awsx:iam::cafe::1')).toEqual(['::cafe']);
       // Loopback, link-local and documentation addresses still match the
-      // pattern (a later filter leaves them readable, as before).
-      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-      const pattern = DEFAULT_RECOGNIZERS.find((x) => x.id === 'core:ipv6-compressed')?.pattern;
-      expect(pattern).toBeDefined();
-      const raw = (text: string) => (pattern ? text.match(pattern) : null);
+      // pattern (a later filter leaves them readable).
+      const { pattern } = defaultRecognizer('core:ipv6-compressed');
+      const raw = (text: string) => text.match(pattern);
       expect(raw('host ::1 up')).toEqual(['::1']);
       expect(raw('addr fe80::1 up')).toEqual(['fe80::']);
       expect(raw('addr 2001:db8::1 up')).toEqual(['2001:db8::']);
@@ -773,8 +698,8 @@ describe('runRecognizers', () => {
       expect(full('x 2a00:1450:0:0:0:0:0:1 y')).toEqual(['2a00:1450:0:0:0:0:0:1']);
     });
 
-    it('takes a short last line of a wrapped Docker config only when it ends the base64', async () => {
-      const run = await only('core:docker-config-auth');
+    it('takes a short last line of a wrapped Docker config only when it ends the base64', () => {
+      const run = textsOf('core:docker-config-auth');
       const auth = Buffer.from(`ci:${password}`).toString('base64');
       const json = (pad: string) =>
         JSON.stringify({ auths: { 'registry.example': { auth, email: `ci${pad}@ops.example` } } });
@@ -813,196 +738,83 @@ describe('runRecognizers', () => {
     });
   });
 
-  describe('passport recognizers (context-anchored, v0.3)', () => {
-    it('US passport REQUIRES context — bare letter+8-digits does not match', async () => {
-      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-      const ids = DEFAULT_RECOGNIZERS.map((x) => x.id);
-      expect(ids).not.toContain('core:passport-us');
-      const r = DEFAULT_RECOGNIZERS.find((x) => x.id === 'core:passport-us-context');
-      expect(r).toBeDefined();
-      // Bare letter+8-digit collides with id_card / license numbers.
-      expect(runRecognizers('order A12345678 shipped', r ? [r] : [], [])).toHaveLength(0);
-      const ok = runRecognizers('passport: A12345678 issued 2024', r ? [r] : [], []);
-      expect(ok).toHaveLength(1);
-      expect(ok[0]?.label).toBe('private_passport');
+  // Each pair: the bare value, which collides with order or id numbers, and
+  // the same value after its keyword.
+  describe('context-anchored identity recognizers', () => {
+    it.each([
+      ['core:passport-us-context', 'order A12345678 shipped'],
+      ['core:passport-uk-context', 'order 123456789 received'],
+      ['core:driver-license-ca-context', 'order D1234567 shipped'],
+      ['core:plate-us-context', 'item ABC1234 in stock'],
+      // Luhn-valid, so only the missing keyword stops them.
+      ['core:npi-us-context', 'called 1234567897 today'],
+      ['core:imei-context', 'txn 490154203237518 OK'],
+      // Invalid VIN check digit; out-of-range and (0, 0) coordinates.
+      ['core:vin', 'vehicle 1HGCM82633A004353 owner'],
+      ['core:geo-latlon-decimal', 'values 200.1234, 300.5678 spreadsheet'],
+      ['core:geo-latlon-decimal', 'default 0.0, 0.0 fallback'],
+    ])('%s finds nothing in %j', (id, text) => {
+      expect(runOne(id, text)).toHaveLength(0);
     });
 
-    it('UK passport REQUIRES context — 9 bare digits do not match', async () => {
-      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-      const r = DEFAULT_RECOGNIZERS.find((x) => x.id === 'core:passport-uk-context');
-      expect(r).toBeDefined();
-      expect(runRecognizers('order 123456789 received', r ? [r] : [], [])).toHaveLength(0);
-      const ok = runRecognizers('passport no. 123456789', r ? [r] : [], []);
-      expect(ok).toHaveLength(1);
-      expect(ok[0]?.label).toBe('private_passport');
+    it.each([
+      ['core:passport-us-context', 'passport: A12345678 issued 2024', 'private_passport'],
+      ['core:passport-uk-context', 'passport no. 123456789', 'private_passport'],
+      ['core:driver-license-ca-context', 'DL: D1234567 expires 2027', 'private_driver_license'],
+      ['core:plate-us-context', 'license plate: ABC1234 reg.', 'private_vehicle_id'],
+      ['core:npi-us-context', 'NPI: 1234567897 verified', 'account_number'],
+      ['core:imei-context', 'IMEI: 490154203237518 cleared', 'account_number'],
+      ['core:geo-latlon-decimal', 'met at 41.9028, 12.4964 yesterday', 'private_geolocation'],
+      // MBI structure: D-L-D-LD-D-L-D-L-L-D-D (CMS spec).
+      ['core:mbi-us', 'MBI 1A2C3D4EF56 on file', 'account_number'],
+    ])('%s finds exactly one span in %j', (id, text, label) => {
+      const spans = runOne(id, text);
+      expect(spans).toHaveLength(1);
+      expect(spans[0]?.label).toBe(label);
     });
 
-    it('Italian passport — context-anchored only (uncontexted variant removed)', async () => {
-      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-      const idsByLabel = DEFAULT_RECOGNIZERS.filter((x) => x.label === 'private_passport').map(
-        (x) => x.id,
-      );
-      expect(idsByLabel).not.toContain('core:passport-it');
-      expect(idsByLabel).toContain('core:passport-it-context');
-      expect(idsByLabel).not.toContain('core:passport-de');
-      expect(idsByLabel).toContain('core:passport-de-context');
-      expect(idsByLabel).not.toContain('core:passport-es');
-      expect(idsByLabel).toContain('core:passport-es-context');
+    it('core:vin finds a VIN with a valid check digit', () => {
+      expect(runOne('core:vin', 'vehicle 1HGCM82633A004352 owner')).toHaveLength(1);
     });
 
-    it('generic passport fallback catches multilingual context (passnummer / passeport / pasaporte)', async () => {
-      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-      const r = DEFAULT_RECOGNIZERS.find((x) => x.id === 'core:passport-generic-context');
-      expect(r).toBeDefined();
-      for (const corpus of [
-        'passnummer: XY7654321',
-        'passeport n°: 12AB34567',
-        'pasaporte: ABC123456',
-      ]) {
-        const spans = runRecognizers(corpus, r ? [r] : [], []);
-        expect(spans.length).toBeGreaterThanOrEqual(1);
-        expect(spans[0]?.label).toBe('private_passport');
-      }
-    });
-  });
-
-  describe('driver licence recognizers (all context-anchored)', () => {
-    it('California DL pattern matches under DL: / driver license: anchor', async () => {
-      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-      const r = DEFAULT_RECOGNIZERS.find((x) => x.id === 'core:driver-license-ca-context');
-      expect(r).toBeDefined();
-      const ok = runRecognizers('DL: D1234567 expires 2027', r ? [r] : [], []);
-      expect(ok).toHaveLength(1);
-      expect(ok[0]?.label).toBe('private_driver_license');
-      expect(runRecognizers('order D1234567 shipped', r ? [r] : [], [])).toHaveLength(0);
-    });
-
-    it('Italian patente — anchored on patente keyword', async () => {
-      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-      const r = DEFAULT_RECOGNIZERS.find((x) => x.id === 'core:driver-license-it-context');
-      expect(r).toBeDefined();
-      const ok = runRecognizers('patente di guida: U1234567X', r ? [r] : [], []);
-      expect(ok.length).toBeGreaterThanOrEqual(1);
-      expect(ok[0]?.label).toBe('private_driver_license');
-    });
-
-    it('generic DL fallback covers EU keywords (führerschein / permis / rijbewijs)', async () => {
-      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-      const r = DEFAULT_RECOGNIZERS.find((x) => x.id === 'core:driver-license-generic-context');
-      expect(r).toBeDefined();
-      for (const corpus of [
-        'führerschein: B123456789',
+    it.each([
+      ['core:passport-generic-context', 'passnummer: XY7654321', 'private_passport'],
+      ['core:passport-generic-context', 'passeport n°: 12AB34567', 'private_passport'],
+      ['core:passport-generic-context', 'pasaporte: ABC123456', 'private_passport'],
+      ['core:driver-license-it-context', 'patente di guida: U1234567X', 'private_driver_license'],
+      ['core:driver-license-generic-context', 'führerschein: B123456789', 'private_driver_license'],
+      [
+        'core:driver-license-generic-context',
         'permis de conduire: 13AB12345',
-        'rijbewijs: 5512345678',
+        'private_driver_license',
+      ],
+      ['core:driver-license-generic-context', 'rijbewijs: 5512345678', 'private_driver_license'],
+      ['core:plate-it', 'targa AB 123 CD italiana', 'private_vehicle_id'],
+      ['core:geo-dms', 'hike at 41°54\'09"N landmark', 'private_geolocation'],
+      ['core:geo-context', 'latitude: 41.9028 logged', 'private_geolocation'],
+    ])('%s finds %j, first span labelled %s', (id, text, label) => {
+      const spans = runOne(id, text);
+      expect(spans.length).toBeGreaterThanOrEqual(1);
+      expect(spans[0]?.label).toBe(label);
+    });
+
+    it('ships only the context-anchored variants', () => {
+      const ids = DEFAULT_RECOGNIZERS.map((x) => x.id);
+      for (const retired of [
+        'passport-us',
+        'passport-it',
+        'passport-de',
+        'passport-es',
+        'npi-us',
+        'imei',
       ]) {
-        const spans = runRecognizers(corpus, r ? [r] : [], []);
-        expect(spans.length).toBeGreaterThanOrEqual(1);
-        expect(spans[0]?.label).toBe('private_driver_license');
+        expect(ids).not.toContain(`core:${retired}`);
       }
-    });
-  });
-
-  describe('vehicle id recognizers (VIN ISO 3779 + plates)', () => {
-    it('VIN validator drops invalid check digit', async () => {
-      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-      const r = DEFAULT_RECOGNIZERS.find((x) => x.id === 'core:vin');
-      expect(r).toBeDefined();
-      // Valid VIN (computed check digit) vs intentionally broken.
-      expect(runRecognizers('vehicle 1HGCM82633A004352 owner', r ? [r] : [], [])).toHaveLength(1);
-      expect(runRecognizers('vehicle 1HGCM82633A004353 owner', r ? [r] : [], [])).toHaveLength(0);
-    });
-
-    it('Italian plate matches 2L+3D+2L format', async () => {
-      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-      const r = DEFAULT_RECOGNIZERS.find((x) => x.id === 'core:plate-it');
-      expect(r).toBeDefined();
-      const spans = runRecognizers('targa AB 123 CD italiana', r ? [r] : [], []);
-      expect(spans.length).toBeGreaterThanOrEqual(1);
-      expect(spans[0]?.label).toBe('private_vehicle_id');
-    });
-
-    it('US plate REQUIRES context anchor', async () => {
-      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-      const r = DEFAULT_RECOGNIZERS.find((x) => x.id === 'core:plate-us-context');
-      expect(r).toBeDefined();
-      expect(runRecognizers('item ABC1234 in stock', r ? [r] : [], [])).toHaveLength(0);
-      const ok = runRecognizers('license plate: ABC1234 reg.', r ? [r] : [], []);
-      expect(ok).toHaveLength(1);
-      expect(ok[0]?.label).toBe('private_vehicle_id');
-    });
-  });
-
-  describe('geolocation recognizers', () => {
-    it('lat/lon decimal pair matches within bounds, rejects out-of-range', async () => {
-      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-      const r = DEFAULT_RECOGNIZERS.find((x) => x.id === 'core:geo-latlon-decimal');
-      expect(r).toBeDefined();
-      const ok = runRecognizers('met at 41.9028, 12.4964 yesterday', r ? [r] : [], []);
-      expect(ok).toHaveLength(1);
-      expect(ok[0]?.label).toBe('private_geolocation');
-      // Out of range — validator rejects.
-      expect(
-        runRecognizers('values 200.1234, 300.5678 spreadsheet', r ? [r] : [], []),
-      ).toHaveLength(0);
-      // (0, 0) sentinel rejected to avoid placeholders.
-      expect(runRecognizers('default 0.0, 0.0 fallback', r ? [r] : [], [])).toHaveLength(0);
-    });
-
-    it('DMS notation with hemisphere letter matches', async () => {
-      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-      const r = DEFAULT_RECOGNIZERS.find((x) => x.id === 'core:geo-dms');
-      expect(r).toBeDefined();
-      const spans = runRecognizers('hike at 41°54\'09"N landmark', r ? [r] : [], []);
-      expect(spans.length).toBeGreaterThanOrEqual(1);
-      expect(spans[0]?.label).toBe('private_geolocation');
-    });
-
-    it('context-anchored single decimal matches lat: / lon: / gps:', async () => {
-      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-      const r = DEFAULT_RECOGNIZERS.find((x) => x.id === 'core:geo-context');
-      expect(r).toBeDefined();
-      const ok = runRecognizers('latitude: 41.9028 logged', r ? [r] : [], []);
-      expect(ok.length).toBeGreaterThanOrEqual(1);
-      expect(ok[0]?.label).toBe('private_geolocation');
-    });
-  });
-
-  describe('healthcare / device id recognizers (context-anchored)', () => {
-    it('NPI REQUIRES anchor — bare 10-digit Luhn does not fire', async () => {
-      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-      // Old uncontexted core:npi-us removed; only context variant remains.
-      const ids = DEFAULT_RECOGNIZERS.map((x) => x.id);
-      expect(ids).not.toContain('core:npi-us');
+      for (const id of ['passport-it', 'passport-de', 'passport-es']) {
+        expect(defaultRecognizer(`core:${id}-context`).label).toBe('private_passport');
+      }
       expect(ids).toContain('core:npi-us-context');
-      const r = DEFAULT_RECOGNIZERS.find((x) => x.id === 'core:npi-us-context');
-      // 1234567897 = Luhn-valid 10-digit (passes the validator).
-      expect(runRecognizers('called 1234567897 today', r ? [r] : [], [])).toHaveLength(0);
-      const ok = runRecognizers('NPI: 1234567897 verified', r ? [r] : [], []);
-      expect(ok).toHaveLength(1);
-      expect(ok[0]?.label).toBe('account_number');
-    });
-
-    it('IMEI context-anchored — bare 15-digit Luhn does not fire', async () => {
-      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-      const ids = DEFAULT_RECOGNIZERS.map((x) => x.id);
-      expect(ids).not.toContain('core:imei');
       expect(ids).toContain('core:imei-context');
-      const r = DEFAULT_RECOGNIZERS.find((x) => x.id === 'core:imei-context');
-      // 490154203237518 is the canonical Luhn-valid IMEI test number.
-      expect(runRecognizers('txn 490154203237518 OK', r ? [r] : [], [])).toHaveLength(0);
-      const ok = runRecognizers('IMEI: 490154203237518 cleared', r ? [r] : [], []);
-      expect(ok).toHaveLength(1);
-      expect(ok[0]?.label).toBe('account_number');
-    });
-
-    it('MBI matches structured 11-char pattern', async () => {
-      const { DEFAULT_RECOGNIZERS } = await import('../src/defaults.js');
-      const r = DEFAULT_RECOGNIZERS.find((x) => x.id === 'core:mbi-us');
-      expect(r).toBeDefined();
-      // Structure: D-L-D-LD-D-L-D-L-L-D-D (per CMS MBI spec).
-      const ok = runRecognizers('MBI 1A2C3D4EF56 on file', r ? [r] : [], []);
-      expect(ok).toHaveLength(1);
-      expect(ok[0]?.label).toBe('account_number');
     });
   });
 });

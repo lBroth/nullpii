@@ -2,35 +2,21 @@
 
 import type { PiiCategory } from './labels.js';
 
-/**
- * User-defined recognizer that runs as a regex post-pass after the ML
- * model. Useful for known formats with poor ML coverage (internal
- * employee IDs, AWS access keys, IBAN, ...).
- *
- * Recognizer matches are merged into the ML span list, dropping any that
- * overlap an existing higher-confidence span.
- */
+/** A regex pass after the model, for known formats it covers poorly. */
 export interface Recognizer {
-  /** Stable id (used for debugging / opt-out). */
   readonly id: string;
-  /** Global regex with `g` flag. Match groups not used; full match is the span. */
+  /** Needs the `g` flag; the full match is the span. */
   readonly pattern: RegExp;
-  /** PII category to assign to matches. Must be one of the 8 standard categories. */
   readonly label: PiiCategory;
-  /** Confidence in `[0, 1]`. ML matches with higher score win on overlap. */
+  /** In `[0, 1]`; the higher score wins on overlap. */
   readonly confidence: number;
-  /** Optional: skip matches whose verbatim text fails this validator
-   * (e.g. Luhn for credit cards, IBAN checksum). */
+  /** Drops matches that fail it (a Luhn or IBAN checksum). */
   readonly validate?: (match: string) => boolean;
-  /** Optional: the part of `text` to mask for a match that passed
-   * `validate`, or `null` to drop the match. For a value only its
-   * context identifies (the password after a key name), or a format a
-   * linear regex cannot bound (a PEM block cut off before its trailer).
-   * Must run in time linear in the text it reads. */
+  /** The part of `text` to mask for a match, or `null` to drop it. Must run in linear time. */
   readonly span?: (match: RegExpExecArray, text: string) => RecognizerSpan | null;
 }
 
-/** Offsets into the scanned text, `start` inclusive, `end` exclusive. */
+/** Half-open offsets into the scanned text. */
 export interface RecognizerSpan {
   readonly start: number;
   readonly end: number;

@@ -8,6 +8,7 @@ import {
   type MaskResult,
   PLACEHOLDER_REGEX,
   PLACEHOLDER_TEMPLATE,
+  type PiiLabel,
   type PiiSpan,
   type RestoreOptions,
   type RestoreResult,
@@ -16,18 +17,15 @@ import {
 const LOG_SCOPE = 'nullpii:vault';
 
 interface Session {
-  /** placeholder string → original value. */
+  /** placeholder → original value. */
   readonly entries: Map<string, string>;
-  /** label → next index for that label. */
+  /** label → next index. */
   readonly counters: Map<string, number>;
-  /** `label + NUL + exact value` → the placeholder minted for it, so a
-   * value that recurs in the session reaches the model as the same token
-   * (issue #50). Keyed on the exact value: folding case or whitespace
-   * would restore every occurrence with the first one's spelling. */
+  /** A recurring value gets the same placeholder. Keyed on the exact value: folding case would
+   * restore every occurrence with the first one's spelling. */
   readonly byValue: Map<string, KnownValue>;
 }
 
-/** A value the session has masked, and the placeholder it got. */
 interface KnownValue {
   readonly label: PiiSpan['label'];
   readonly text: string;
@@ -35,35 +33,17 @@ interface KnownValue {
 }
 
 const VALUE_KEY_SEPARATOR = '\u0000';
-/** Shortest value the known-value pass looks for: a shorter one (`Li`,
- * `12`) would mask unrelated text too often. */
+/** Shorter values (`Li`, `12`) would mask unrelated text too often. */
 const MIN_KNOWN_VALUE_LENGTH = 3;
-/** Score of a span the known-value pass adds: an exact match. */
 const KNOWN_VALUE_SCORE = 1;
-/** A letter, digit or underscore: a match that touches one on its outer
- * side is part of a longer word (`Ann` in `Annual`), not the value. */
 const WORD_CHAR = /[\p{L}\p{N}_]/u;
 
-/**
- * In-memory reversible vault for PII placeholders.
- *
- * Security invariants (enforced by construction):
- * - Vault contents never leave memory — `sanitize`/`restore` are the only
- *   ways to read placeholder→original mappings, and both require the
- *   correct sessionId.
- * - Placeholders carry a 16-hex-char prefix of the minting session id.
- *   `restore()` validates the prefix and throws `SessionMismatchError`
- *   on mismatch, so a placeholder minted by session A cannot be
- *   silently substituted with session B's PII.
- * - `destroySession` deletes the underlying `Map` so GC can reclaim it
- *   and subsequent `sanitize`/`restore` calls fail loud.
- * - `clear()` wipes every session (call from `NullPii.dispose()`).
- * - Debug logs never carry PII — only counts and short ids.
- */
+/** In-memory reversible vault. Placeholders carry their session's prefix, so one session's
+ * placeholder is never restored with another's value. Contents never leave memory or reach logs. */
 export class PiiVault {
   private readonly sessions = new Map<string, Session>();
 
-  /** Create a fresh vault session. Returns a UUID v4. */
+  /** A new session id (UUID v4). */
   createSession(): string {
     const id = randomUUID();
     this.sessions.set(id, { entries: new Map(), counters: new Map(), byValue: new Map() });
@@ -72,17 +52,8 @@ export class PiiVault {
   }
 
   /**
-   * Replace each PII span with a typed indexed placeholder.
-   *
-   * Spans are processed back-to-front so each replacement preserves the
-   * char offsets of earlier spans. The session's vault is updated in place.
-   *
-   * Every occurrence of a value an earlier call on the session masked is
-   * masked too, as a whole word: the detector can miss a value it found
-   * elsewhere, such as one restored into a tool call and echoed back in
-   * the tool's result. Values found in `text` itself are not searched for
-   * again, so a single call masks what the detector finds and no more.
-   *
+   * Replace each span with a placeholder. Values earlier calls on the session masked are masked
+   * again as whole words, since the detector can miss one echoed back in a tool result.
    * @throws {SessionNotFoundError} if `sessionId` is unknown.
    */
   sanitize(text: string, spans: readonly PiiSpan[], sessionId: string): MaskResult {
@@ -92,9 +63,7 @@ export class PiiVault {
       return { sessionId, sanitized: text, spans: [] };
     }
     const sessionPrefix = sessionPrefixOf(sessionId);
-    // Placeholders are allocated in document order so indices reflect
-    // reading order. Overlapping spans are merged first: replacing two
-    // spans that share characters corrupts the round-trip.
+    // Replacing two spans that share characters would corrupt the round-trip.
     const ordered = mergeOverlappingSpans(text, [...spans, ...known]);
     if (known.length > 0) logf(LOG_SCOPE, 'sanitize.known', { spans: known.length });
     if (ordered.length < spans.length + known.length) {
@@ -104,8 +73,6 @@ export class PiiVault {
       });
     }
     const placeholders = ordered.map((span) => this.allocPlaceholder(session, span, sessionPrefix));
-    // `ordered` is sorted and disjoint: copy the text between spans and the
-    // placeholders in one pass, and join once.
     const pieces: string[] = [];
     let at = 0;
     ordered.forEach((span, i) => {
@@ -121,22 +88,8 @@ export class PiiVault {
   }
 
   /**
-   * Replace every placeholder in `text` with its original value from the
-   * session vault.
-   *
-   * Anomaly classes:
-   *   - "unknown" — placeholder matches the current session prefix but has
-   *     no vault entry (typically an LLM hallucination).
-   *   - "foreign" — placeholder carries a different session's prefix.
-   *
-   * Default mode surfaces both via `RestoreResult.unknownPlaceholders` and
-   * `.foreignPlaceholders` and leaves them literal in `restored`. Legitimate
-   * placeholders are still substituted on the same pass.
-   *
-   * `{ strict: true }` throws on the first anomaly seen
-   * (`UnknownPlaceholderError` or `SessionMismatchError`) — useful when the
-   * caller treats any anomaly as a hard failure.
-   *
+   * Put the session's values back in place of its placeholders; unknown and foreign ones are
+   * left literal and listed, or thrown on with `strict`.
    * @throws {SessionNotFoundError} if `sessionId` is unknown.
    * @throws {SessionMismatchError} when `strict` and a foreign-prefix placeholder is found.
    * @throws {UnknownPlaceholderError} when `strict` and a same-prefix placeholder is unknown.
@@ -168,8 +121,6 @@ export class PiiVault {
         return match;
       }
       replacements += 1;
-      // Placeholder label segment is uppercased (`PRIVATE_EMAIL`); the
-      // public `PiiLabel` union is lowercased (`private_email`). Map back.
       const lc = label.toLowerCase();
       replacementsByLabel[lc] = (replacementsByLabel[lc] ?? 0) + 1;
       return original;
@@ -187,32 +138,25 @@ export class PiiVault {
     return {
       restored,
       replacements,
-      replacementsByLabel: replacementsByLabel as Readonly<
-        Partial<Record<import('./types/index.js').PiiLabel, number>>
-      >,
+      replacementsByLabel: replacementsByLabel as Readonly<Partial<Record<PiiLabel, number>>>,
       unknownPlaceholders,
       foreignPlaceholders,
     };
   }
 
-  /**
-   * Wipe the vault for `sessionId`. Safe to call on unknown sessions.
-   * Subsequent `sanitize`/`restore` for this id throw `SessionNotFoundError`.
-   */
+  /** Wipe `sessionId`; a no-op for unknown ids. Later calls on it throw `SessionNotFoundError`. */
   destroySession(sessionId: string): void {
     const existed = this.sessions.delete(sessionId);
     if (existed) logf(LOG_SCOPE, 'session.destroyed', { session: sessionPrefixOf(sessionId) });
   }
 
-  /** Drop every session. Called from `NullPii.dispose()` so vault state
-   * does not outlive the engine that minted it. */
+  /** Drop every session. */
   clear(): void {
     const n = this.sessions.size;
     this.sessions.clear();
     if (n > 0) logf(LOG_SCOPE, 'vault.cleared', { dropped: n });
   }
 
-  /** Number of active sessions. Diagnostic only — does not expose contents. */
   get sessionCount(): number {
     return this.sessions.size;
   }
@@ -236,11 +180,6 @@ export class PiiVault {
   }
 }
 
-/**
- * Spans over every whole-word occurrence in `text` of the `values` at
- * least {@link MIN_KNOWN_VALUE_LENGTH} long. Overlaps with other spans
- * are left to `mergeOverlappingSpans`.
- */
 function knownValueSpans(
   text: string,
   values: ReadonlyArray<Pick<PiiSpan, 'label' | 'text'>>,
@@ -259,8 +198,7 @@ function knownValueSpans(
   return out;
 }
 
-/** Whether `text[start, end)` is not part of a longer word: an edge that
- * is a word character must not touch another one outside the match. */
+/** `Ann` in `Annual` is part of a longer word, not the value. */
 function isWholeWord(text: string, start: number, end: number): boolean {
   const joins = (inside: string | undefined, outside: string | undefined) =>
     inside !== undefined &&
@@ -270,15 +208,7 @@ function isWholeWord(text: string, start: number, end: number): boolean {
   return !joins(text[start], text[start - 1]) && !joins(text[end - 1], text[end]);
 }
 
-/**
- * Clamp spans to `text`, drop empty ones, and merge any that share a
- * character into their union, sorted by start.
- *
- * Masking the union never exposes a character that any input span
- * covered, so merging is the fail-safe resolution. The merged span keeps
- * the label of its highest-scoring member and that member's score; its
- * `text` is re-sliced from `text` because the vault stores it verbatim.
- */
+/** Merge spans sharing a character into their union (fail-safe), keeping the top score's label. */
 function mergeOverlappingSpans(text: string, spans: readonly PiiSpan[]): PiiSpan[] {
   const clamped = spans
     .map((s) => ({ ...s, start: Math.max(0, s.start), end: Math.min(text.length, s.end) }))

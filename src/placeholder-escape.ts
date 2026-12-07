@@ -1,15 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * Protect user-authored `{{...}}` from colliding with `{{PII_*}}`
- * placeholders during sanitize/restore. PUA sentinel is round-trip
- * safe and effectively never appears in natural text or LLM output.
- */
+// User-authored `{{` is swapped for a Private Use Area pair, which never shows up in
+// natural text or model output, so it cannot collide with `{{PII_*}}` placeholders.
 
 const PLACEHOLDER_OPEN = '{{';
-/** First char of the 2-char PUA sentinel pair (U+E000). */
 export const PLACEHOLDER_SENTINEL_LEFT = '\uE000';
-/** Second char of the 2-char PUA sentinel pair (U+E001). */
 export const PLACEHOLDER_SENTINEL_RIGHT = '\uE001';
 export const PLACEHOLDER_OPEN_ESCAPED = PLACEHOLDER_SENTINEL_LEFT + PLACEHOLDER_SENTINEL_RIGHT;
 

@@ -1,20 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// F-05 regression test. `OrtBackend` previously pooled the
-// `text_lengths` and `span_mask` scratch buffers across `infer()` calls.
-// In a sequential, single-instance usage that's fine — but two concurrent
-// `infer()` calls on the same backend (e.g. one `NullPii` shared across
-// HTTP handlers) interleave between the buffer write and the
-// `session.run()` await, so the second caller overwrites the first's
-// tensor data before ORT consumes it. Outputs are silently wrong, no
-// exception raised.
-//
-// This test instruments a mocked `onnxruntime-node` session whose `run()`
-// snapshots the input tensor data at TWO points: synchronously on entry,
-// and after one microtask yield. With pooled buffers the post-yield
-// snapshot diverges from the synchronous one when a second caller writes
-// the shared pool between those points. With per-call allocations every
-// snapshot matches its caller's input.
+// Concurrent `infer()` calls on one backend must not share input buffers:
+// the stub session reads its inputs on entry and again after a yield, and a
+// shared buffer would change in between.
 
 import { describe, expect, it, vi } from 'vitest';
 
@@ -35,9 +23,6 @@ const { snapshots, maskHash } = vi.hoisted(() => {
   return { snapshots, maskHash };
 });
 
-// Stub ORT loader — production calls `loadOrt()` which dynamically imports
-// `onnxruntime-node`. We inject this loader via the backend's `ortLoader`
-// option so the real native binding never runs.
 class StubTensor {
   constructor(
     public readonly type: string,
@@ -53,8 +38,6 @@ const stubSession = {
     const spanMask = feeds.span_mask?.data as Uint8Array;
     const enterTextLength = textLengths[0] ?? 0n;
     const enterSpanMaskHash = maskHash(spanMask);
-    // Yield so the second caller has a chance to enter `infer()` and
-    // write to the same shared buffers before this one reads them again.
     await new Promise((r) => setImmediate(r));
     const afterYieldTextLength = textLengths[0] ?? 0n;
     const afterYieldSpanMaskHash = maskHash(spanMask);
@@ -105,26 +88,18 @@ function inputs(textLength: number, maskByte: number) {
   };
 }
 
-describe('F-05 · OrtBackend concurrency', () => {
+describe('OrtBackend concurrency', () => {
   it('two concurrent infer() calls on the same backend see their own tensor data, not the pool', async () => {
     snapshots.length = 0;
     const backend = new OrtBackend('/fake', { ortLoader: async () => stubOrt });
-    // Distinct textLength and spanMask values per caller. With pooled
-    // scratch buffers, caller B's writes clobber caller A's tensor data
-    // before A's `session.run` reads it post-yield.
     const callA = backend.infer(inputs(7, 1));
     const callB = backend.infer(inputs(42, 0));
     await Promise.all([callA, callB]);
     expect(snapshots).toHaveLength(2);
-
-    // Each snapshot's post-yield read MUST equal its pre-yield read.
-    // Pool sharing causes divergence; per-call allocation guarantees equality.
     for (const s of snapshots) {
       expect(s.afterYieldTextLength).toBe(s.enterTextLength);
       expect(s.afterYieldSpanMaskHash).toBe(s.enterSpanMaskHash);
     }
-
-    // And the two callers' tensor data must be distinct (7 vs 42).
     const lengthsSeen = new Set(snapshots.map((s) => s.enterTextLength));
     expect(lengthsSeen.has(7n)).toBe(true);
     expect(lengthsSeen.has(42n)).toBe(true);

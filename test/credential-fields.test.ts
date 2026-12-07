@@ -316,7 +316,7 @@ describe('core:password-field and core:token-field', () => {
     }
   });
 
-  it('mask the argument after a bare --password flag, even a flag, as before 0.6.0', () => {
+  it('mask the argument after a bare --password flag, even a flag', () => {
     // `--username` cannot be told from a password that starts with `--`.
     expect(masked('psql --password --username admin')).toEqual(['--username']);
     const dashedBare = ['--hunter', '2'].join('');
@@ -334,12 +334,11 @@ describe('core:password-field and core:token-field', () => {
     for (const text of ['showpassword: visible', 'show_password: Disabled']) {
       expect(masked(text), text).toEqual([]);
     }
-    // A caption of words is masked, as before 0.6.0: it cannot be told from
-    // a passphrase.
+    // A caption of words is masked: it cannot be told from a passphrase.
     expect(masked('forgotPassword: "Forgot password?"')).toEqual(['Forgot']);
     const phrase = ['Correct', 'Horse', 'Battery', 'Staple'].join(' ');
     expect(masked(`"forgotPassword": "${phrase}"`)).toEqual(['Correct']);
-    // Any other value may be the password, as before these keys were read as controls.
+    // Any other value may be the password.
     const amp = ['Tr0ub', '4dor'].join('');
     expect(masked(`RESET_PASSWORD=${amp}&3`)).toEqual([amp]);
     for (const text of [
@@ -448,8 +447,8 @@ describe('core:password-field and core:token-field', () => {
       expect(masked(text), text).toEqual([]);
     }
     expect(masked('secret: arn:aws:s3:::backups-2024/db')).toEqual([]);
-    // Between quotes, all the value holds must have that shape: main's
-    // reading, up to the first `&`, stays masked when more follows.
+    // Between quotes, the whole value must have that shape: the value read
+    // up to the first `&` stays masked when more follows.
     const stampHead = '2024-01-01T10:00:00Z';
     expect(masked(`session_token="${stampHead}&x=1"`)).toEqual([stampHead]);
     const nameHead = 'projects/123/secrets/db-password/versions/1';

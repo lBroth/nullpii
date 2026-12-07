@@ -1,32 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//
-// Runtime configuration: every environment-variable read in nullpii.
-// Adding a new env var? Put its name here and read it via `readEnvVar`.
-// Don't read `process.env` from anywhere else.
-//
-// (Static defaults live in `defaults.ts`; this file is for runtime env reads.)
-//
+// Every environment variable nullpii reads is named here and read through `readEnvVar`.
 
-/** XDG_CACHE_HOME — consumers fall back to ~/.cache themselves when unset. */
 export const XDG_CACHE_HOME = 'XDG_CACHE_HOME';
-
-/** NULLPII_MODEL_DIR — optional pre-staged model directory. When set,
- * `NullPii` skips the HuggingFace download and loads artifacts from this
- * path. Equivalent to passing `modelDir` in `NullPiiConfig`; explicit
- * `config.modelDir` takes priority over the env var. */
+/** A pre-staged model directory; `NullPiiConfig.modelDir` wins over it. */
 export const NULLPII_MODEL_DIR = 'NULLPII_MODEL_DIR';
-
-/** XDG_CONFIG_HOME — the config file defaults to
- * `$XDG_CONFIG_HOME/nullpii/config.json`, else `~/.config/nullpii/config.json`. */
 export const XDG_CONFIG_HOME = 'XDG_CONFIG_HOME';
-
-/** NULLPII_CONFIG — path of the masking-policy config file shared by the
- * library, the CLI, and the gateway and its Claude Code mod. A path given
- * here must exist; the default location is optional. */
+/** The masking-policy file; unlike the default location, it must exist. */
 export const NULLPII_CONFIG = 'NULLPII_CONFIG';
 
-/** Read an env var, returning `undefined` for both unset AND empty-string. */
+/** `undefined` for an unset or empty variable. */
 export function readEnvVar(name: string): string | undefined {
   const v = process.env[name];
   return v !== undefined && v !== '' ? v : undefined;

@@ -3,18 +3,15 @@
 
 import { DEFAULT_MAX_SPAN_WIDTH } from './gliner-tokenizer.js';
 
-/** Candidate spans flat-packed for the GLiNER ONNX feed.
- * `spanIdx` shape: `[1, numWords * maxWidth, 2]` after caller wraps. */
 export interface SpanCandidates {
-  /** Flat `[start0, end0, start1, end1, …]`, length `2 * numWords * maxWidth`. */
+  /** Flat `[start0, end0, start1, end1, …]`. */
   readonly spanIdx: BigInt64Array;
-  /** 1 = valid, 0 = padding. Length `numWords * maxWidth`. */
+  /** 1 = valid, 0 = padding. */
   readonly spanMask: BigInt64Array;
   readonly numSpans: number;
   readonly maxWidth: number;
 }
 
-/** Generate `span_idx` + `span_mask` for `numWords` × `maxWidth`. */
 export function buildSpanCandidates(
   numWords: number,
   maxWidth: number = DEFAULT_MAX_SPAN_WIDTH,
@@ -22,11 +19,8 @@ export function buildSpanCandidates(
   const numSpans = numWords * maxWidth;
   const spanIdx = new BigInt64Array(numSpans * 2);
   const spanMask = new BigInt64Array(numSpans);
-  // ScatterND in the GLiNER head reads span end indices as gather indices
-  // even for masked-out slots, so out-of-range values (`end >= numWords`)
-  // crash ORT before the mask is applied. Clamp end to a safe in-range
-  // value (0) for masked positions and store the real end only for valid
-  // spans. Mirrors the upstream `prepare_span_idx` clamp behavior.
+  // The head's ScatterND reads masked slots too, and an out-of-range end crashes ORT, so masked
+  // slots hold 0 (as upstream `prepare_span_idx`).
   let p = 0;
   for (let start = 0; start < numWords; start++) {
     for (let offset = 0; offset < maxWidth; offset++) {

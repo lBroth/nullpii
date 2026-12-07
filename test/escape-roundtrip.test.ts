@@ -8,32 +8,17 @@ import {
 } from '../src/placeholder-escape.js';
 
 describe('placeholder escape round-trip', () => {
-  it('round-trips plain text unchanged', () => {
-    const t = 'Hello world, no placeholders here.';
-    expect(unescapeText(escapeText(t))).toBe(t);
-  });
-
-  it('round-trips text with literal `{{` (the placeholder marker)', () => {
-    // Even if a user happens to type the placeholder marker `{{` in
-    // their input (e.g. a Mustache template, JSX expression,
-    // Vue/Handlebars binding), escape→unescape must round-trip exactly.
-    const t = 'pseudo-placeholder {{NOT_PII}} in user text';
-    expect(unescapeText(escapeText(t))).toBe(t);
-  });
-
-  it('round-trips Mustache-style spans without colliding with PII placeholders', () => {
-    // User-authored Mustache variables that don't match the
-    // `{{PII_<TYPE>_<N>}}` pattern must survive escape→unescape
-    // unchanged.
-    const t = 'Hello {{user.first_name}} from {{org.country}}';
+  it.each([
+    'Hello world, no placeholders here.',
+    'pseudo-placeholder {{NOT_PII}} in user text',
+    'Hello {{user.first_name}} from {{org.country}}',
+  ])('round-trips %j unchanged', (t) => {
     expect(unescapeText(escapeText(t))).toBe(t);
   });
 
   it('documented limitation: literal PUA sentinel in user input collapses to `{{`', () => {
-    // KNOWN TRADE-OFF — not a bug. Any sentinel-based escape collides
-    // with itself when the sentinel appears in user input. PUA chars
-    // (U+E000-U+F8FF) are unallocated and effectively never appear in
-    // natural LLM-prompt text; accepted as the price of the round-trip.
+    // Accepted trade-off: any sentinel escape collides with its own sentinel
+    // in the input, and private-use characters almost never occur in prompts.
     const t = `prefix${PLACEHOLDER_OPEN_ESCAPED}suffix`;
     expect(unescapeText(escapeText(t))).toBe('prefix{{suffix');
   });

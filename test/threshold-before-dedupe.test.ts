@@ -13,15 +13,11 @@ const model = vi.hoisted(() => ({
   cuts: [] as ((label: string) => number)[],
 }));
 
-vi.mock('../src/backend/backend.js', () => {
+vi.mock('../src/backend/backend.js', async () => {
+  const { emptyInference } = await import('./stub-model.js');
   class OrtBackend {
-    async infer(): Promise<{
-      logits: Float32Array;
-      textLength: number;
-      maxWidth: number;
-      numClasses: number;
-    }> {
-      return { logits: new Float32Array(0), textLength: 0, maxWidth: 1, numClasses: 0 };
+    async infer() {
+      return emptyInference(0);
     }
     async dispose(): Promise<void> {}
   }
@@ -32,26 +28,10 @@ vi.mock('../src/gliner-tokenizer.js', async () => {
   const actual = await vi.importActual<typeof import('../src/gliner-tokenizer.js')>(
     '../src/gliner-tokenizer.js',
   );
+  const { stubEncoding } = await import('./stub-model.js');
   class GlinerTokenizer {
-    async encode(text: string): Promise<{
-      inputIds: BigInt64Array;
-      attentionMask: BigInt64Array;
-      wordsMask: BigInt64Array;
-      numWords: number;
-      words: ReturnType<typeof actual.splitWords>;
-      seqLen: number;
-      truncated: boolean;
-    }> {
-      const words = actual.splitWords(text);
-      return {
-        inputIds: BigInt64Array.from([0n]),
-        attentionMask: BigInt64Array.from([1n]),
-        wordsMask: BigInt64Array.from([0n]),
-        numWords: words.length,
-        words,
-        seqLen: 1,
-        truncated: false,
-      };
+    async encode(text: string) {
+      return stubEncoding(actual.splitWords(text));
     }
   }
   return { ...actual, GlinerTokenizer };
@@ -109,9 +89,8 @@ describe('score thresholds run before dedupe and recognizer deferral', () => {
   });
 
   it('a label the policy leaves readable is never decoded, so it suppresses nothing', async () => {
-    // Prompted all the same (#92), `account_number` must not outrank a
-    // `secret` on the same characters and then be dropped as readable: the
-    // decoder applies the cut before NMS (`gliner-decoder.test.ts`).
+    // A prompted but readable `account_number` must not outrank a `secret`
+    // on the same characters: the decoder applies the cut before NMS.
     const n = new NullPii({
       modelDir: '/fake',
       backend: 'cpu',

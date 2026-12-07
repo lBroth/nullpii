@@ -2,7 +2,7 @@
 
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { type WordWindow, chunkText, forEachWindow } from '../src/chunking.js';
+import { type WordWindow, forEachWindow } from '../src/chunking.js';
 import { splitWords } from '../src/gliner-tokenizer.js';
 
 const MAX_WORDS = 20;
@@ -10,6 +10,21 @@ const OVERLAP = 5;
 
 function textOf(wordCount: number): string {
   return Array.from({ length: wordCount }, (_, i) => `w${i}`).join(' ');
+}
+
+/** The fixed-stride windows a walk with no cut window must produce. */
+function strideWindows(text: string): Array<{ text: string; offset: number }> {
+  const words = splitWords(text);
+  if (words.length <= MAX_WORDS) return [{ text, offset: 0 }];
+  const windows: Array<{ text: string; offset: number }> = [];
+  for (let start = 0; start < words.length; start += MAX_WORDS - OVERLAP) {
+    const end = Math.min(start + MAX_WORDS, words.length);
+    const from = words[start]?.charStart ?? text.length;
+    const to = end < words.length ? (words[end]?.charStart ?? text.length) : text.length;
+    windows.push({ text: text.slice(from, to), offset: from });
+    if (end === words.length) break;
+  }
+  return windows;
 }
 
 /** Global word indices a window covers, given how many of its words were kept. */
@@ -22,7 +37,7 @@ function keptIndices(text: string, window: WordWindow, kept: number): number[] {
 }
 
 describe('forEachWindow', () => {
-  it('reproduces chunkText exactly when no window is cut', async () => {
+  it('walks a fixed stride when no window is cut', async () => {
     await fc.assert(
       fc.asyncProperty(fc.integer({ min: 0, max: 200 }), async (n) => {
         const text = textOf(n);
@@ -36,7 +51,7 @@ describe('forEachWindow', () => {
           MAX_WORDS,
           OVERLAP,
         );
-        expect(seen).toEqual(chunkText(text, MAX_WORDS, OVERLAP));
+        expect(seen).toEqual(strideWindows(text));
       }),
       { numRuns: 100 },
     );

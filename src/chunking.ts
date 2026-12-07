@@ -4,22 +4,14 @@ import { type Word, splitWords } from './gliner-tokenizer.js';
 import { type Interval, iou } from './iou.js';
 import type { ScoredSpan } from './types/scored-span.js';
 
-/** Word-aware sliding-window chunker. Splits on GLiNER word boundaries
- * so each chunk has a bounded word count regardless of input density.
- * Chunks overlap by `overlapWords`; caller dedupes via
- * `dedupeOverlappingSpans`. */
-export interface TextChunk {
-  readonly text: string;
-  readonly offset: number;
-}
-
-// 140 holds across the bench surface — merged-LoRA ONNX ScatterND_1
-// crashes at content-dependent thresholds (~172–212 words observed).
+// The merged-LoRA ONNX graph crashes in ScatterND_1 at ~172-212 words depending on content.
 export const DEFAULT_MAX_WORDS_PER_CHUNK = 140;
 export const DEFAULT_WORD_OVERLAP = 30;
 
 /** One model window: a slice of the text and the number of words it spans. */
-export interface WordWindow extends TextChunk {
+export interface WordWindow {
+  readonly text: string;
+  readonly offset: number;
   readonly wordCount: number;
 }
 
@@ -69,17 +61,9 @@ function nextAfterCut(cursor: number, seen: number, overlapWords: number): numbe
 }
 
 /**
- * Walk `text` in overlapping word windows, advancing by what the encoder
- * actually consumed. `visit` returns how many leading words of the window
- * the encoder kept; the rest were cut by its subword budget.
- *
- * A fixed stride (as in {@link chunkText}) silently skips the tail of a
- * cut window whenever more than `overlapWords` words were dropped, which
- * happens on dense text such as logs full of long tokens. Here the next
- * window restarts `overlapWords` before the last kept word, so every word
- * reaches the model unless it alone exceeds the budget (counted in
- * `unscannedWords`). When no window is cut, the windows are exactly
- * `chunkText`'s.
+ * Walk `text` in overlapping word windows. `visit` returns how many leading
+ * words the encoder kept; after a cut the next window restarts `overlapWords`
+ * before the last kept word, so dense text (long tokens) never skips words.
  */
 export async function forEachWindow(
   text: string,
@@ -108,37 +92,9 @@ export async function forEachWindow(
   return { windows, unscannedWords: unscanned.length, unscanned };
 }
 
-export function chunkText(
-  text: string,
-  maxWords: number = DEFAULT_MAX_WORDS_PER_CHUNK,
-  overlapWords: number = DEFAULT_WORD_OVERLAP,
-): TextChunk[] {
-  assertOverlap(maxWords, overlapWords);
-  const words = splitWords(text);
-  if (words.length <= maxWords) return [{ text, offset: 0 }];
-
-  const chunks: TextChunk[] = [];
-  const stride = maxWords - overlapWords;
-  for (let start = 0; start < words.length; start += stride) {
-    const end = Math.min(start + maxWords, words.length);
-    const startWord = words[start];
-    if (!startWord) break;
-    const chunkStart = startWord.charStart;
-    const chunkEnd = end < words.length ? (words[end]?.charStart ?? text.length) : text.length;
-    chunks.push({ text: text.slice(chunkStart, chunkEnd), offset: chunkStart });
-    if (end === words.length) break;
-  }
-  return chunks;
-}
-
-/** Dedupe overlapping spans by IoU. Keeps the highest-score span in each
- * overlap cluster. Spans must share `label` to be considered duplicates;
- * different labels at the same offset are kept (rare with chunking).
- *
- * A duplicate gives up its label and score, never its characters: the
- * kept span grows to the union of both, so text that only the duplicate
- * covered is not left unmasked. Fields derived from offsets (a span's
- * `text`) are not updated here; callers re-derive them. */
+/** Dedupe overlapping spans by IoU, keeping the highest score per cluster.
+ * The kept span grows to the union of its duplicates so no covered text is
+ * left unmasked; callers re-derive offset-based fields such as `text`. */
 export function dedupeOverlappingSpans<T extends ScoredSpan>(
   spans: T[],
   iouThreshold = 0.5,
@@ -146,19 +102,9 @@ export function dedupeOverlappingSpans<T extends ScoredSpan>(
 ): T[] {
   if (spans.length <= 1) return [...spans];
   const acrossLabels = options.acrossLabels === true;
-  // Two-pass strategy:
-  //   1. Containment pass — drop any span fully inside another (any
-  //      label combo). The outer span carries the structurally-richer
-  //      pattern (e.g. recognizer email `<local>@<domain>` containing
-  //      ML's partial-token guess). Containment-elimination is
-  //      independent of score.
-  //   2. IoU pass on the survivors — score-weighted dedupe of partial
-  //      overlaps, with `acrossLabels` controlling whether different
-  //      labels at the same offsets collapse.
+  // A span inside another is dropped whatever its score: the outer one carries the
+  // richer pattern (a recognizer email around ML's partial-token guess).
   const survivors = removeContainedSpans(spans);
-  // Sort by score desc, with stable tie-break on (start asc, end asc,
-  // label asc) so two spans at identical (start, end, label, score)
-  // resolve to a deterministic order regardless of insertion sequence.
   const sorted = [...survivors].sort(
     (a, b) =>
       b.score - a.score || a.start - b.start || a.end - b.end || a.label.localeCompare(b.label),
@@ -168,8 +114,7 @@ export function dedupeOverlappingSpans<T extends ScoredSpan>(
   const matches = (s: T) => (k: T) =>
     (acrossLabels || k.label === s.label) && iou(s, k) >= iouThreshold;
   for (const s of sorted) {
-    // A positive threshold needs an overlap, so only kept spans near `s`
-    // can match; the first match in `kept` order wins, as a scan would.
+    // A positive threshold needs an overlap, so only kept spans near `s` can match.
     const i = iouThreshold > 0 ? near.firstIndex(s, kept, matches(s)) : kept.findIndex(matches(s));
     const keeper = kept[i];
     if (keeper === undefined) {
@@ -189,12 +134,10 @@ export function dedupeOverlappingSpans<T extends ScoredSpan>(
   return kept.sort((a, b) => a.start - b.start);
 }
 
-/** Width, in characters, of one bucket of `SpanBuckets`. */
 const BUCKET_CHARS = 1024;
 
-/** Indices of spans by the fixed-width buckets their characters fall in,
- * so finding the spans that overlap one span does not scan them all. A
- * span that grows is added again; its old buckets stay inside its range. */
+/** Span indices by fixed-width char bucket, so overlap lookups skip a full scan.
+ * A grown span is added again; its old buckets stay inside its range. */
 class SpanBuckets {
   private readonly buckets = new Map<number, number[]>();
 
@@ -206,8 +149,7 @@ class SpanBuckets {
     }
   }
 
-  /** The lowest index in `spans` that shares a bucket with `span` and
-   * passes `test`, else -1. */
+  /** Lowest index sharing a bucket with `span` that passes `test`, else -1. */
   firstIndex<T>(span: Interval, spans: readonly T[], test: (k: T) => boolean): number {
     let best = -1;
     for (let b = bucketOf(span.start); b <= bucketOf(span.end); b++) {
@@ -224,10 +166,7 @@ function bucketOf(offset: number): number {
 }
 
 function removeContainedSpans<T extends ScoredSpan>(spans: T[]): T[] {
-  // A span is dropped when another one is strictly larger and covers it:
-  // one that starts earlier and ends no earlier, or starts at the same
-  // offset and ends later. Equal bounds fall through to the IoU pass, so
-  // the highest score wins on ties. One sweep in (start, -end) order.
+  // Equal bounds are not "contained": they fall through to the IoU pass, where score decides.
   const order = spans.map((_, i) => i);
   order.sort((x, y) => startOf(spans, x) - startOf(spans, y) || endOf(spans, y) - endOf(spans, x));
   const contained = new Uint8Array(spans.length);

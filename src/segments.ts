@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** One window of a long text: `text.slice(start, end)`. */
 export interface Segment {
   readonly start: number;
   readonly end: number;
@@ -8,27 +7,13 @@ export interface Segment {
 
 const LINE_BREAK = '\n';
 const WHITESPACE = /\s/;
-/** A window's end moves back at most this fraction of the window to reach
- * a line break or whitespace. */
+/** A window's end moves back at most a quarter of the window to reach a line break or blank. */
 const CUT_SEARCH_FRACTION = 4;
 
 /**
- * Overlapping windows that cover `text`, for a text longer than one
- * detection pass reads (`MAX_INPUT_CHARS`). Each window holds at most
- * `maxChars` characters and overlaps the next by at least `overlap`, so a
- * value shorter than `overlap` that crosses a window's end lies whole
- * inside the next window. A window ends after a line break where one lies
- * in its last quarter, else after whitespace, so a cut rarely splits a
- * value at all; the next window starts the same way, at least `overlap`
- * characters before that end. No cut splits a surrogate pair.
- *
- * Only a run with no whitespace in the window's last quarter (a base64
- * blob, minified code, a long URL) is cut in the middle. The next window
- * then starts where that run starts, so a run of up to half a window
- * lies whole in it (with `overlap` at most an eighth of `maxChars`):
- * values longer than `overlap`, such as an encoded secret, are not split.
- *
- * A text of at most `maxChars` characters is one window.
+ * Windows of at most `maxChars` that overlap by at least `overlap`, cut after a line break or
+ * blank where possible. A run with no blank (a base64 blob) cut in the middle starts the next
+ * window, so an encoded secret longer than `overlap` is not split either.
  */
 export function segmentWindows(text: string, maxChars: number, overlap: number): Segment[] {
   if (!(overlap > 0 && overlap * CUT_SEARCH_FRACTION <= maxChars)) {
@@ -54,8 +39,6 @@ export function segmentWindows(text: string, maxChars: number, overlap: number):
   }
 }
 
-/** Where the run of non-whitespace characters around `offset` starts,
- * when `offset` falls inside one; else `null`. */
 function runStartAt(text: string, offset: number): number | null {
   const inRun = (i: number) => i >= 0 && i < text.length && !WHITESPACE.test(text.charAt(i));
   if (!inRun(offset - 1) || !inRun(offset)) return null;
@@ -64,9 +47,6 @@ function runStartAt(text: string, offset: number): number | null {
   return i;
 }
 
-/** The last offset in `[floor, limit]` right after a line break, else
- * right after whitespace, else `limit` itself; never inside a surrogate
- * pair. */
 function cutBefore(text: string, limit: number, floor: number): number {
   const lineBreak = text.lastIndexOf(LINE_BREAK, limit - 1);
   if (lineBreak >= floor) return lineBreak + 1;
@@ -76,8 +56,6 @@ function cutBefore(text: string, limit: number, floor: number): number {
   return outsideSurrogatePair(text, limit);
 }
 
-/** `offset`, moved back one unit if it falls between the two halves of a
- * surrogate pair. */
 function outsideSurrogatePair(text: string, offset: number): number {
   const before = text.charCodeAt(offset - 1);
   const after = text.charCodeAt(offset);

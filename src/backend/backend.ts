@@ -10,60 +10,36 @@ import type { InferenceInputs, InferenceOutputs } from '../types/index.js';
 
 const LOG_SCOPE = 'nullpii:backend';
 
-/** Reused dim tuples — `text_lengths` is always a `[1, 1]` int64 scalar,
- * and `[1]` is the dim for the scalar's data buffer. ORT clones the dim
- * array on Tensor construction, so this is purely an allocation
- * micro-optimisation (no aliasing concerns). */
 const DIMS_SCALAR_1_1: readonly number[] = [1, 1];
 
 type ExecutionProvider = NonNullable<InferenceSession.SessionOptions['executionProviders']>[number];
 
 const CPU_PROVIDER = 'cpu';
 
-/** `code` of the process warning emitted when an accelerator fails to
- * load and the session runs on the CPU instead. */
+/** `code` of the warning emitted when an accelerator fails and the CPU takes over. */
 export const BACKEND_FALLBACK_WARNING = 'NULLPII_BACKEND_FALLBACK';
 
 export interface BackendOptions {
-  /** ONNX files to load from the model directory, best first; the first
-   * that exists is used (`onnxCandidates`). Default: `['model.onnx']`. */
+  /** Best first; the first that exists loads. Default: `['model.onnx']`. */
   readonly onnxFiles?: readonly string[];
-  /** ONNX files to load, best first, when the accelerator in
-   * `executionProviders` fails to load and the session falls back to the
-   * CPU. Default: `onnxFiles`. */
+  /** Files for the CPU fallback after an accelerator fails. Default: `onnxFiles`. */
   readonly cpuFallbackOnnxFiles?: readonly string[];
-  /** ORT execution providers, in priority order. Default: `['cpu']`. */
   readonly executionProviders?: ReadonlyArray<ExecutionProvider>;
-  /** ORT intra-op thread count. `0` (default) = ORT picks based on host. */
+  /** `0` lets ORT choose. */
   readonly intraOpNumThreads?: number;
-  /** ORT inter-op thread count. `0` (default) = ORT picks based on host. */
+  /** `0` lets ORT choose. */
   readonly interOpNumThreads?: number;
-  /** Loads the ORT module. Default: `loadOrt()`, which imports
-   * `onnxruntime-node`; `NullPiiConfig.runtime.onnxRuntime` replaces it (with
-   * `onnxruntime-web`, say), and tests pass a stub. */
   readonly ortLoader?: () => Promise<typeof import('onnxruntime-node')>;
 }
 
-/** GLiNER ONNX backend.
- *
- * Loads the first existing `onnxFiles` entry of `<modelDir>` (by default
- * `model.onnx`) lazily on first `infer()`. Every input
- * runs through one unified ONNX — no per-domain dispatch.
- * `onnxruntime-node` is an optional peer; imported dynamically so
- * recognizer-only / vault-only callers never trigger the load.
- *
- * Concurrency: `infer()` allocates fresh `text_lengths` + `span_mask`
- * tensors per call. Required for safety under
- * `Promise.all([np.sanitize(a), np.sanitize(b)])` — pooled scratch
- * would be clobbered by the second caller before ORT consumed the
- * first. Cost is one `BigInt64Array(1)` + `Uint8Array(N)` per inference.
- * The session itself loads once: concurrent first calls share one load. */
+/** GLiNER ONNX backend. `onnxruntime-node` is an optional peer, imported on first use so
+ * recognizer-only callers never load it. */
 export class OrtBackend {
   private sessionLoad: Promise<InferenceSession> | null = null;
   private TensorCtor: typeof TensorType | null = null;
   private loadedBackend: 'cpu' | 'cuda' | 'mps' | undefined;
 
-  /** The provider whose ONNX session loaded, including a CPU fallback. */
+  /** The provider the session loaded on, CPU fallback included. */
   get backendName(): 'cpu' | 'cuda' | 'mps' | undefined {
     return this.loadedBackend;
   }
@@ -73,8 +49,7 @@ export class OrtBackend {
     private readonly options: BackendOptions = {},
   ) {}
 
-  /** One load per backend. A failed load is forgotten, so the next call
-   * retries instead of replaying the error. */
+  /** A failed load is forgotten, so the next call retries instead of replaying the error. */
   private ensureSession(): Promise<InferenceSession> {
     if (this.sessionLoad === null) {
       this.sessionLoad = this.loadSession().catch((err: unknown) => {
@@ -85,17 +60,13 @@ export class OrtBackend {
     return this.sessionLoad;
   }
 
-  /** Load the ONNX session now, as the first `infer()` would: a caller
-   * that warms the model up before any request (a server) reports the
-   * loading step while it runs. */
+  /** Load the session now rather than on the first `infer()`. */
   async load(): Promise<void> {
     await this.ensureSession();
   }
 
-  /** ORT fails the whole session when an execution provider's library
-   * cannot be loaded (a missing CUDA or cuDNN library), so listing `cpu`
-   * after it is no fallback. A failed accelerator load is retried on the
-   * CPU alone, with a process warning naming the cause. */
+  /** ORT fails the whole session when a provider's library is missing (CUDA, cuDNN), so listing
+   * `cpu` after it is no fallback: retry on the CPU alone, with a warning. */
   private async loadSession(): Promise<InferenceSession> {
     const files = this.options.onnxFiles ?? [MODEL_FILES.fp32];
     const onnxPath = await this.firstExistingOnnx(files);
@@ -147,17 +118,13 @@ export class OrtBackend {
     throw new ModelNotFoundError(files.map((f) => join(this.modelDir, f)).join(' or '));
   }
 
-  /** Run GLiNER inference against the unified ONNX. */
   async infer(inputs: InferenceInputs): Promise<InferenceOutputs> {
     const session = await this.ensureSession();
     const Tensor = this.TensorCtor;
     if (Tensor === null) throw new OrtNotInstalledError();
     const seqLen = inputs.inputIds.length;
     const tDims: readonly number[] = [1, seqLen];
-    // Per-call allocation — see class-level concurrency note. Cost is a
-    // single tiny typed-array per inference; eliminates any possibility of
-    // cross-call buffer clobber even under Promise.all() on a shared
-    // backend.
+    // Fresh buffers per call: a pooled one would be clobbered by concurrent `infer()` calls.
     const textLengthsBuf = new BigInt64Array([BigInt(inputs.textLength)]);
     const boolBuf = new Uint8Array(inputs.spanMask.length);
     fillBoolBuf(boolBuf, inputs.spanMask);
@@ -197,8 +164,7 @@ export class OrtBackend {
     this.sessionLoad = null;
     this.TensorCtor = null;
     this.loadedBackend = undefined;
-    // A load that failed has no session to release; its error already
-    // reached the `infer()` call that started it.
+    // A failed load's error already reached the call that started it.
     const session = await load.catch(() => null);
     if (session === null) return;
     logf(LOG_SCOPE, 'session.release');
@@ -225,9 +191,6 @@ async function loadOrt(): Promise<typeof import('onnxruntime-node')> {
   try {
     return await import('onnxruntime-node');
   } catch (err) {
-    // Preserve the underlying loader error (binding mismatch, missing
-    // native build, glibc version, etc.) via `cause` so callers can
-    // diagnose without re-running the dynamic import themselves.
     throw new OrtNotInstalledError({ cause: err });
   }
 }

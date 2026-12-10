@@ -11,6 +11,7 @@ Most pages here hold one line, `<!--@include: …-->`, that pulls in a file the 
 | Guide: overview and library | [`guide/index.md`](guide/index.md) | [`README.md`](../README.md) |
 | Guide: gateway | [`guide/gateway.md`](guide/gateway.md) | [`packages/gateway/README.md`](../packages/gateway/README.md) |
 | Guide: Claude Code mod | [`guide/claude-code.md`](guide/claude-code.md) | [`packages/claude-code-mod/README.md`](../packages/claude-code-mod/README.md) |
+| For Jira: documentation, privacy policy, end-user terms, support | [`jira/`](jira/) | written for the site (the Marketplace listing links to these pages) |
 | Benchmark | [`method.md`](method.md) | [`packages/eval/METHOD.md`](../packages/eval/METHOD.md) |
 | Security | [`security.md`](security.md) | [`SECURITY.md`](../SECURITY.md) |
 | Weights provenance | [`WEIGHTS_PROVENANCE.md`](WEIGHTS_PROVENANCE.md) | written here; the README and the model card link to it |

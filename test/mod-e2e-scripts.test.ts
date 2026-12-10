@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The process handling of the Claude Code mod's e2e scripts
-// (packages/claude-code-mod/tests/e2e-run.mjs, e2e-sidecar.mjs, and
-// e2e-process.mjs, which they share): they end at once when they can, and
-// clean up on every signal that ends a run early. And e2e-run.mjs's check
-// of the challenges the bridge answered itself: the run fails unless the
-// sidecar answers each of them the same. Each script runs here as its own
-// process, with no real sidecar and no `claude` CLI but stand-ins.
+// The Claude Code mod's e2e scripts (packages/claude-code-mod/tests/): they
+// end at once when they can, clean up on every signal that ends a run early,
+// and fail unless the sidecar answers each challenge the bridge answered the
+// same. Each runs as its own process, with stand-ins for the sidecar and the
+// `claude` CLI.
 
 import { type ChildProcess, spawn } from 'node:child_process';
 import {
@@ -122,9 +120,14 @@ function runnerEnv(path: string, temp: string, extra: NodeJS.ProcessEnv = {}): N
  * process's id to `$FAKE_CLAUDE_PID_FILE`, and waits on it: killing the
  * launcher alone leaves that process running, holding the pipes. */
 function fakeClaude(): string {
+  return claudeStandIn(`sleep 60 &\necho $! > "$${PID_FILE_VARIABLE}"\nwait\n`);
+}
+
+/** A folder holding an executable `claude` that runs `body` in sh. */
+function claudeStandIn(body: string): string {
   const bin = folder('nullpii-fake-claude-');
   const file = join(bin, 'claude');
-  writeFileSync(file, `#!/bin/sh\nsleep 60 &\necho $! > "$${PID_FILE_VARIABLE}"\nwait\n`);
+  writeFileSync(file, `#!/bin/sh\n${body}`);
   chmodSync(file, 0o755);
   return bin;
 }
@@ -150,11 +153,7 @@ function readPid(file: string): number {
 /** A `claude` that prints the lines in `$FAKE_CLAUDE_LINES_FILE` on
  * stderr, as the suite prints its lines for the runner, and exits 0. */
 function printingClaude(): string {
-  const bin = folder('nullpii-fake-claude-');
-  const file = join(bin, 'claude');
-  writeFileSync(file, `#!/bin/sh\ncat "$${LINES_FILE_VARIABLE}" >&2\n`);
-  chmodSync(file, 0o755);
-  return bin;
+  return claudeStandIn(`cat "$${LINES_FILE_VARIABLE}" >&2\n`);
 }
 
 /** A sidecar stand-in on 127.0.0.1 that answers every challenge with
@@ -254,10 +253,11 @@ function scratchCopies(temp: string): string[] {
   return readdirSync(temp).filter((name) => name.startsWith(SCRATCH_PREFIX));
 }
 
-describe.skipIf(process.platform === 'win32')('the mod e2e scripts', () => {
-  it(
-    'e2e-run.mjs fails at once, and says why, when `claude` is not on PATH',
-    async () => {
+describe.skipIf(process.platform === 'win32')(
+  'the mod e2e scripts',
+  { timeout: TEST_TIMEOUT_MS },
+  () => {
+    it('e2e-run.mjs fails at once, and says why, when `claude` is not on PATH', async () => {
       const temp = folder('nullpii-e2e-temp-');
       const emptyPath = folder('nullpii-empty-path-');
       const { ended } = run([RUN_SCRIPT], runnerEnv(emptyPath, temp));
@@ -266,13 +266,9 @@ describe.skipIf(process.platform === 'win32')('the mod e2e scripts', () => {
       expect(end.code).toBe(EXIT_FAILED);
       expect(end.ms).toBeLessThan(PROMPT_EXIT_MS);
       expect(scratchCopies(temp)).toEqual([]);
-    },
-    TEST_TIMEOUT_MS,
-  );
+    });
 
-  it(
-    'e2e-run.mjs on a hang-up kills every process the suite started, removes its scratch copy (and the token in it), and exits 129',
-    async () => {
+    it('e2e-run.mjs on a hang-up kills every process the suite started, removes its scratch copy (and the token in it), and exits 129', async () => {
       const temp = folder('nullpii-e2e-temp-');
       const pidFile = join(folder('nullpii-fake-claude-pid-'), 'pid');
       const path = `${fakeClaude()}:/bin:/usr/bin`;
@@ -296,13 +292,9 @@ describe.skipIf(process.platform === 'win32')('the mod e2e scripts', () => {
       expect(end.code).toBe(SIGHUP_EXIT);
       expect(scratchCopies(temp)).toEqual([]);
       await waitFor('the suite stopped', () => !alive(suitePid));
-    },
-    TEST_TIMEOUT_MS,
-  );
+    });
 
-  it(
-    'e2e-run.mjs fails when the suite outlasts its timeout, and kills every process the suite started',
-    async () => {
+    it('e2e-run.mjs fails when the suite outlasts its timeout, and kills every process the suite started', async () => {
       const temp = folder('nullpii-e2e-temp-');
       const pidFile = join(folder('nullpii-fake-claude-pid-'), 'pid');
       const path = `${fakeClaude()}:/bin:/usr/bin`;
@@ -315,47 +307,31 @@ describe.skipIf(process.platform === 'win32')('the mod e2e scripts', () => {
       expect(end.ms).toBeLessThan(PROMPT_EXIT_MS);
       expect(scratchCopies(temp)).toEqual([]);
       await waitFor('the suite stopped', () => !alive(suitePid));
-    },
-    TEST_TIMEOUT_MS,
-  );
+    });
 
-  it(
-    'e2e-run.mjs passes when the sidecar answers each challenge the bridge answered the same',
-    async () => {
+    it('e2e-run.mjs passes when the sidecar answers each challenge the bridge answered the same', async () => {
       const end = await runVerdict(SIDECAR_PROOF);
       expect(end.stderr).toContain(
         '1 challenges, which the bridge answered, sent to the sidecar after it: 1 answered the same',
       );
       expect(end.code).toBe(0);
-    },
-    TEST_TIMEOUT_MS,
-  );
+    });
 
-  it(
-    'e2e-run.mjs fails when the sidecar answers a challenge the bridge answered otherwise',
-    async () => {
+    it('e2e-run.mjs fails when the sidecar answers a challenge the bridge answered otherwise', async () => {
       const end = await runVerdict('d'.repeat(64));
       expect(end.stderr).toContain(
         'scenario one: the sidecar answers a challenge the bridge answered with another body',
       );
       expect(end.code).toBe(EXIT_FAILED);
-    },
-    TEST_TIMEOUT_MS,
-  );
+    });
 
-  it(
-    'e2e-run.mjs fails when the bridge reported no challenge it answered',
-    async () => {
+    it('e2e-run.mjs fails when the bridge reported no challenge it answered', async () => {
       const end = await runVerdict(undefined);
       expect(end.stderr).toContain('the bridge reported no challenge it answered');
       expect(end.code).toBe(EXIT_FAILED);
-    },
-    TEST_TIMEOUT_MS,
-  );
+    });
 
-  it(
-    'e2e-sidecar.mjs on a kill right after it made its scratch folder removes it, and exits 143',
-    async () => {
+    it('e2e-sidecar.mjs on a kill right after it made its scratch folder removes it, and exits 143', async () => {
       const temp = folder('nullpii-e2e-temp-');
       const env = { PATH: '/bin:/usr/bin', TMPDIR: temp, NULLPII_MODEL_DIR: '/nonexistent' };
       const end = await run(['--import', termAfterMkdtemp(), SIDECAR_SCRIPT], env).ended;
@@ -364,13 +340,9 @@ describe.skipIf(process.platform === 'win32')('the mod e2e scripts', () => {
       expect(readdirSync(temp).filter((name) => name.startsWith(GATEWAY_SCRATCH_PREFIX))).toEqual(
         [],
       );
-    },
-    TEST_TIMEOUT_MS,
-  );
+    });
 
-  it(
-    'stopChild lets the process exit as soon as the child has stopped',
-    async () => {
+    it('stopChild lets the process exit as soon as the child has stopped', async () => {
       const script = [
         "import { spawn } from 'node:child_process';",
         `import { stopChild } from ${JSON.stringify(PROCESS_MODULE)};`,
@@ -384,13 +356,9 @@ describe.skipIf(process.platform === 'win32')('the mod e2e scripts', () => {
       expect(end.stdout).toBe('false');
       expect(end.code).toBe(0);
       expect(end.ms).toBeLessThan(PROMPT_EXIT_MS);
-    },
-    TEST_TIMEOUT_MS,
-  );
+    });
 
-  it(
-    'stopChild kills a child that does not stop in time',
-    async () => {
+    it('stopChild kills a child that does not stop in time', async () => {
       const ignoresTerm = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)";
       const script = [
         "import { spawn } from 'node:child_process';",
@@ -406,7 +374,6 @@ describe.skipIf(process.platform === 'win32')('the mod e2e scripts', () => {
       expect(end.stderr).toBe('');
       expect(end.stdout).toBe('true SIGKILL');
       expect(end.code).toBe(0);
-    },
-    TEST_TIMEOUT_MS,
-  );
-});
+    });
+  },
+);

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 
 const PACKAGE_JSON = '../package.json';
 
-/** Read the installed library version from the package beside `src` or `dist`. */
+/** Read from the package beside `src` or `dist`. */
 export function nullpiiVersion(): string {
   const pkg = JSON.parse(readFileSync(new URL(PACKAGE_JSON, import.meta.url), 'utf8')) as {
     version?: unknown;

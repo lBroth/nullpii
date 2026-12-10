@@ -1,0 +1,4 @@
+# The signed-in browser profile and the recordings: never commit.
+.profile/
+recordings/
+node_modules/

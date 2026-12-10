@@ -29,6 +29,9 @@ export type {
   EnginePolicy,
   ModelVariant,
   NullPiiConfig,
+  OnnxRuntimeModule,
+  RuntimeOverrides,
+  TextTokenizer,
   UrlAllowlistConfig,
   UrlRelease,
 } from './config.js';

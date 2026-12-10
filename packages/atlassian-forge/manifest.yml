@@ -1,0 +1,114 @@
+# nullpii for Jira: finds personal data and secrets in issues, inside Atlassian,
+# and replaces them in the issue with placeholders, once a Jira admin turns it on.
+# Build the upload directory first: npm run package -- <model dir>
+modules:
+  trigger:
+    # Scans on a text change; every update also notes a moved issue's project.
+    - key: issue-text-changed
+      function: on-issue-event-fn
+      events:
+        - avi:jira:created:issue
+        - avi:jira:updated:issue
+      filter:
+        ignoreSelf: true
+    - key: issue-deleted
+      function: on-issue-deleted-fn
+      events:
+        - avi:jira:deleted:issue
+    # Jira sends no issue events for the issues of a deleted project.
+    - key: project-deleted
+      function: on-project-deleted-fn
+      events:
+        - avi:jira:deleted:project
+  # The issues a deleted project still holds, checked again every 6 hours
+  # while the project's mark lasts (7 days).
+  scheduledTrigger:
+    - key: deleted-projects-recheck
+      function: recheck-projects-fn
+      interval: hour
+  consumer:
+    - key: scan-consumer
+      queue: nullpii-scan
+      function: scan-issue-fn
+  jira:issuePanel:
+    - key: findings-panel
+      resource: panel
+      resolver:
+        function: panel-fn
+      render: native
+      title: Personal data and secrets
+      icon: resource:panel-icon;icon.svg
+  jira:adminPage:
+    - key: settings-page
+      resource: settings
+      resolver:
+        function: settings-fn
+      render: native
+      title: nullpii for Jira
+  action:
+    - key: masked-issue
+      name: Read issue with personal data masked
+      function: masked-issue-fn
+      actionVerb: GET
+      description: |
+        Returns the summary and description of a Jira issue with the personal
+        data and secrets a Jira admin chose to mask replaced by a label such as
+        [PERSON] or [SECRET]. Use it to read an issue without seeing personal data.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: false
+          description: The key of the issue, e.g. PROJ-123. Default the issue in context.
+  rovo:agent:
+    - key: masked-reader
+      name: Privacy-safe issue reader
+      description: Reads Jira issues with personal data and secrets masked.
+      prompt: |
+        You help people work with Jira issues without exposing personal data.
+        To read an issue, always call the "Read issue with personal data masked"
+        action and work only from what it returns. Never ask for or repeat the
+        masked values. Labels such as [PERSON] or [SECRET] stand for removed data.
+      conversationStarters:
+        - Summarise this issue without personal data
+      actions:
+        - masked-issue
+  function:
+    - key: on-issue-event-fn
+      handler: index.onIssueEvent
+    - key: on-issue-deleted-fn
+      handler: index.onIssueDeleted
+    - key: on-project-deleted-fn
+      handler: index.onProjectDeleted
+    - key: recheck-projects-fn
+      handler: index.recheckDeletedProjects
+    - key: scan-issue-fn
+      handler: index.scanIssue
+      timeoutSeconds: 900
+    - key: panel-fn
+      handler: index.panel
+    - key: settings-fn
+      handler: index.settingsPage
+    - key: masked-issue-fn
+      handler: index.maskedIssue
+resources:
+  - key: panel
+    path: src/frontend/index.tsx
+  - key: settings
+    path: src/frontend/settings.tsx
+  - key: panel-icon
+    path: static
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    # Secret storage (kvs.setSecret) for the originals the app replaced.
+    - storage:app
+app:
+  id: ari:cloud:ecosystem::app/fc8dce1e-baaa-4fb9-9ae7-703569380e01
+  runtime:
+    name: nodejs24.x
+    memoryMB: 1024
+  package:
+    bundler: manual@2026
+    path: out

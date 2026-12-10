@@ -21,28 +21,20 @@ import { type BackendName, MODEL_DOWNLOAD_TIMEOUT_MS, type ModelVariant } from '
 
 const LOG_SCOPE = 'nullpii:model-manager';
 
-/** Files every model directory needs besides its ONNX graph. The HF repo
- * (`lBroth/nullpii` by default) bundles one merged GLiNER ONNX, in fp32 and
- * optionally fp16 (`MODEL_FILES`), plus its tokenizer and config.
- *
- * First-call download is one-shot; subsequent calls hit the local cache.
- */
+/** Files every model directory needs besides its ONNX graph. */
 export const SHARED_FILES: readonly string[] = [
   'tokenizer.json',
   'gliner_config.json',
   'tokenizer_config.json',
 ];
 
-/** Identifies which model artifact set to fetch. Pluggable so callers can
- * swap to a fork or alternative model without forking the library. */
+/** A model repository on the Hugging Face Hub at one revision. */
 export interface ModelRef {
-  /** HuggingFace `<org>/<repo>` (or compatible mirror). */
+  /** Hugging Face `<org>/<repo>`. */
   readonly repo: string;
-  /** Pinned commit SHA. Use `'main'` ONLY for development. */
+  /** A commit SHA; a branch only for development. */
   readonly revision: string;
-  /** Expected SHA-256 of each file, by name. When given, every file
-   * fetched must be listed, and a download or cached copy with another
-   * hash is refused. */
+  /** When given, every fetched file must be listed and match. */
   readonly sha256?: Readonly<Record<string, string>>;
 }
 
@@ -52,11 +44,9 @@ export const DEFAULT_MODEL: ModelRef = {
   sha256: DEFAULT_MODEL_SHA256,
 };
 
-/** A pinned SHA-256: 64 lower-case hex digits, as `sha256File` prints. */
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
-/** The SHA-256 `model` pins for `file`; `undefined` when it pins none.
- * A model that pins hashes must pin every file it fetches. */
+/** `undefined` when `model` pins nothing; a model that pins must pin every file it fetches. */
 function expectedSha(model: ModelRef, file: string): string | undefined {
   if (model.sha256 === undefined) return undefined;
   const sha = model.sha256[file];
@@ -71,8 +61,7 @@ function expectedSha(model: ModelRef, file: string): string | undefined {
   return sha;
 }
 
-/** The candidates a model can load: with pins, only the pinned files, so
- * a variant the pins leave out (`fp16`) falls back to one they cover. */
+/** With pins, a variant they leave out (`fp16`) falls back to one they cover. */
 function pinnedCandidates(model: ModelRef, candidates: readonly string[]): readonly string[] {
   const pins = model.sha256;
   if (pins === undefined) return candidates;
@@ -85,38 +74,33 @@ function pinnedCandidates(model: ModelRef, candidates: readonly string[]): reado
   return pinned;
 }
 
-/** XDG-style default cache: `$XDG_CACHE_HOME/nullpii/models/` if set,
- * else `~/.cache/nullpii/models/`. Shared across projects on the same host. */
+/** `$XDG_CACHE_HOME/nullpii/models/`, else `~/.cache/nullpii/models/`. */
 export function defaultCacheDir(): string {
   const root = readEnvVar(XDG_CACHE_HOME) ?? join(homedir(), '.cache');
   return join(root, CACHE_DIR_NAME, CACHE_MODELS_SUBDIR);
 }
 
+/** Options of `ModelManager.ensure`. */
 export interface EnsureOptions {
-  /** ONNX precision to fetch. Default `'auto'` (see `onnxCandidates`). */
+  /** ONNX precision to fetch. Default `'auto'`. */
   readonly variant?: ModelVariant;
-  /** Backend the model will run on; `'auto'` precision depends on it. */
+  /** The backend the model will run on; `'auto'` precision depends on it. */
   readonly backend?: BackendName;
+  /** Per-file download timeout. Default `MODEL_DOWNLOAD_TIMEOUT_MS`. */
   readonly timeoutMs?: number;
+  /** Default: the pinned `DEFAULT_MODEL`. */
   readonly model?: ModelRef;
-  /** Reports per-file download progress (0..1 over the variant manifest). */
+  /** Fraction of the files done, 0 to 1. */
   readonly onProgress?: (progress: number) => void;
-  /** Reports the bytes of the file being downloaded so far (`onBytes` of
-   * `ensureFile`), with the file's name. */
+  /** Bytes received so far of the file being downloaded, with its name. */
   readonly onBytes?: (file: string, received: number, total: number | undefined) => void;
 }
 
-/**
- * Manages on-disk caching of model artifacts.
- *
- * Cache layout: `<root>/<repo>/<revision>/<file>`. Revisions are isolated
- * so a future bump fetches side-by-side without disturbing existing ones.
- */
-/** A HuggingFace repository id: `org/name`. */
 const HF_REPO_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
-/** A branch, tag or commit; branches may contain `/` (`refs/pr/1`). */
+/** Branches may contain `/` (`refs/pr/1`). */
 const HF_REVISION = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
 
+/** The model cache, laid out as `<root>/<repo>/<revision>/<file>`. */
 export class ModelManager {
   private readonly cacheDir: string;
 
@@ -124,10 +108,7 @@ export class ModelManager {
     this.cacheDir = resolve(cacheDir);
   }
 
-  /** Where the artifacts for `model` (or the default) live on disk. The
-   * repo and revision become path segments, so they are validated first:
-   * a HuggingFace `org/name` id and a branch, tag or commit, never a path
-   * that leaves the cache. */
+  /** Where `model` lives; repo and revision are validated so they cannot leave the cache. */
   modelDirFor(model: ModelRef = DEFAULT_MODEL): string {
     if (!HF_REPO_ID.test(model.repo)) throw new InvalidPathError(model.repo);
     if (!HF_REVISION.test(model.revision) || model.revision.split('/').includes('..')) {
@@ -136,13 +117,12 @@ export class ModelManager {
     return resolveSafePath(join(model.repo, model.revision), this.cacheDir);
   }
 
-  /** Backwards-compatible accessor for the default model dir. */
+  /** The default model's directory. */
   get modelDir(): string {
     return this.modelDirFor(DEFAULT_MODEL);
   }
 
-  /** Ensure the model artifacts are cached: the shared files, then one
-   * ONNX graph from the variant's candidates (see `pickOnnx`). */
+  /** Download whatever the model is missing: the shared files and one ONNX graph. */
   async ensure(options: EnsureOptions = {}): Promise<{ modelDir: string; onnxFile: string }> {
     const model = options.model ?? DEFAULT_MODEL;
     const timeoutMs = options.timeoutMs ?? MODEL_DOWNLOAD_TIMEOUT_MS;
@@ -170,13 +150,8 @@ export class ModelManager {
     return { modelDir: target, onnxFile };
   }
 
-  /** The ONNX graph to use, best candidate first.
-   *
-   * A candidate already cached and verified wins before any network call,
-   * so a warm or offline cache keeps working and init never downloads a
-   * second 0.6–1.2 GB file nobody asked for (`nullpii prefetch --variant`
-   * does that). Otherwise each candidate is downloaded in turn; when one
-   * fails for any reason the next is tried, and the last error surfaces. */
+  /** A verified cached candidate wins before any network call, so an offline cache works and no
+   * second 0.6-1.2 GB graph is fetched. Otherwise download each in turn until one succeeds. */
   private async pickOnnx(
     model: ModelRef,
     candidates: readonly string[],

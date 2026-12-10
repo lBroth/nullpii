@@ -5,6 +5,11 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- nullpii for Jira (`packages/atlassian-forge`): an Atlassian Forge app that finds personal data and secrets in Jira issues and replaces them in the issue with placeholders such as `[EMAIL]` or `[SECRET]`, inside Atlassian. It keeps the originals encrypted for the admins a Jira admin chooses, shows the findings in an issue panel, gives Rovo agents a masked copy of an issue, and stays off until a Jira admin turns it on in its settings page (projects, kinds of data, who sees the originals). It runs a smaller copy of the model (4-bit, 43,000-piece vocabulary) that `scripts/shrink_model.py` rebuilds byte for byte. Documentation, privacy policy, terms and support pages are on the site under `/jira/`.
+- Core: a host that cannot load a native addon can pass its own ONNX Runtime (`runtime.onnxRuntime`, for example onnxruntime-web) and tokenizer (`runtime.tokenizer`). The native defaults are unchanged and load only when no override is given.
+
 ## [0.6.0] — 2026-12-06
 
 ### Added

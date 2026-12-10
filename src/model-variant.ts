@@ -3,15 +3,8 @@
 import { MODEL_FILES } from './defaults.js';
 import type { BackendName, ModelVariant } from './types/index.js';
 
-/**
- * The ONNX files to try for `variant` on `backend`, best first.
- *
- * fp16 is for the CUDA execution provider. There it runs about 15% faster
- * than fp32 with no measured recall loss; ORT's CPU and CoreML kernels gain
- * nothing from it. So `'auto'` asks for fp16 only on CUDA, and falls back to
- * fp32 when a model directory or revision does not ship it. An explicit
- * `'fp16'` has no fallback: a missing file is an error.
- */
+/** The ONNX files to try, best first. fp16 runs ~15% faster on CUDA with no measured recall loss
+ * and gains nothing elsewhere; an explicit `'fp16'` has no fallback. */
 export function onnxCandidates(variant: ModelVariant, backend: BackendName): readonly string[] {
   switch (variant) {
     case 'fp32':

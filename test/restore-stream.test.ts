@@ -1,15 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// PLAN §2 — Streaming-safe placeholder restoration. SSE chunks from
-// upstream LLM providers can split a placeholder mid-token
-// (`{{PII_PRIV` | `ATE_PERSON_0_a1b2c3d4e5f6a7b8}}`). The naive approach
-// (`restore()` on each chunk independently) would emit the unfinished
-// `{{PII_PRIV` as literal text downstream, leaking the placeholder
-// shape and breaking the downstream display.
-//
-// RestoreStream buffers until each placeholder is complete OR until
-// the safety cap forces a flush, then resolves complete placeholders
-// against the vault on `push()`.
+// Stream chunks can split a placeholder (`{{PII_PRIV` | `ATE_PERSON_0_…}}`):
+// RestoreStream holds a partial one back until it completes or the safety
+// cap forces a flush.
 
 import { describe, expect, it } from 'vitest';
 import { SessionMismatchError } from '../src/errors.js';
@@ -81,15 +74,12 @@ describe('RestoreStream', () => {
       span('private_person', 32, 36, 'John'),
     ]);
     const stream = new RestoreStream(vault, id);
-    // Feed everything up to (but not including) the placeholder start —
-    // including the literal `{{not-a-placeholder}}` (the open `{{` closes
-    // before any session-prefix-bearing pattern, so it's safe to flush).
+    // `{{not-a-placeholder}}` closes before any placeholder shape: safe to flush.
     const placeholderStart = sanitized.indexOf('{{PII_');
     const head = sanitized.slice(0, placeholderStart);
     const out1 = stream.push(head);
     expect(out1.length).toBeGreaterThan(0);
     expect(out1).toContain('Hello');
-    // Feed the placeholder.
     const out2 = stream.push(sanitized.slice(placeholderStart));
     const final = stream.end();
     expect(out1 + out2 + final.restored).toBe('Hello {{not-a-placeholder}} and John');
@@ -124,17 +114,12 @@ describe('RestoreStream', () => {
     const { vault, id } = makeSession('placeholder text', [
       span('private_person', 0, 11, 'placeholder'),
     ]);
-    // Feed `{{` followed by 1 KB of innocuous text with no closing `}}`.
-    // The buffer cannot grow without bound — past the cap, the open `{{`
-    // is emitted as literal so the stream stays bounded.
     const stream = new RestoreStream(vault, id);
     const out1 = stream.push('{{');
-    // Should NOT have emitted yet — `{{` looks like a placeholder start.
     expect(out1).toBe('');
     const padding = 'a'.repeat(2000); // exceed the safety cap
     const out2 = stream.push(padding);
     const final = stream.end();
-    // Combined output preserves the literal `{{aaa…`
     expect(out1 + out2 + final.restored).toBe(`{{${padding}`);
   });
 

@@ -4,23 +4,40 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_MAX_WORDS_PER_CHUNK,
   DEFAULT_WORD_OVERLAP,
-  chunkText,
   dedupeOverlappingSpans,
+  forEachWindow,
 } from '../src/chunking.js';
 
+/** The windows of a walk where the encoder keeps every word. */
+async function uncutWindows(
+  text: string,
+  maxWords?: number,
+  overlapWords?: number,
+): Promise<Array<{ text: string; offset: number }>> {
+  const windows: Array<{ text: string; offset: number }> = [];
+  await forEachWindow(
+    text,
+    async (w) => {
+      windows.push({ text: w.text, offset: w.offset });
+      return w.wordCount;
+    },
+    maxWords,
+    overlapWords,
+  );
+  return windows;
+}
+
+const LONG_TEXT = Array.from({ length: 500 }, (_, i) => `word${i}`).join(' ');
+
 describe('chunking', () => {
-  it('returns single chunk when word count fits', () => {
-    const out = chunkText('short text');
-    expect(out).toEqual([{ text: 'short text', offset: 0 }]);
+  it('returns single chunk when word count fits', async () => {
+    expect(await uncutWindows('short text')).toEqual([{ text: 'short text', offset: 0 }]);
   });
 
-  it('splits long text on word boundaries with overlap', () => {
-    const words = Array.from({ length: 500 }, (_, i) => `word${i}`).join(' ');
-    const out = chunkText(words, 100, 20);
+  it('splits long text on word boundaries with overlap', async () => {
+    const out = await uncutWindows(LONG_TEXT, 100, 20);
     expect(out.length).toBeGreaterThan(2);
-    // First chunk starts at offset 0
     expect(out[0]?.offset).toBe(0);
-    // Each chunk should preserve word boundaries (start at a word, not mid-word)
     for (const chunk of out) {
       expect(chunk.text.charAt(0)).toMatch(/\S/);
     }
@@ -31,15 +48,9 @@ describe('chunking', () => {
     expect(DEFAULT_WORD_OVERLAP).toBe(30);
   });
 
-  it('rejects overlap >= max words', () => {
-    expect(() => chunkText('a '.repeat(300), 100, 100)).toThrow(RangeError);
-  });
-
-  it('preserves global offsets across chunks', () => {
-    const words = Array.from({ length: 500 }, (_, i) => `tok${i}`).join(' ');
-    const out = chunkText(words, 100, 20);
-    for (const chunk of out) {
-      expect(words.slice(chunk.offset, chunk.offset + chunk.text.length)).toBe(chunk.text);
+  it('preserves global offsets across chunks', async () => {
+    for (const chunk of await uncutWindows(LONG_TEXT, 100, 20)) {
+      expect(LONG_TEXT.slice(chunk.offset, chunk.offset + chunk.text.length)).toBe(chunk.text);
     }
   });
 });

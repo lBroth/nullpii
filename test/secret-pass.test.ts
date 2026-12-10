@@ -2,28 +2,25 @@
 
 import * as fc from 'fast-check';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { DecodedSpan } from '../src/gliner-decoder.js';
 import { NullPii } from '../src/nullpii.js';
 import { secretPassLabels, secretsSeenByFirstPass } from '../src/secret-pass.js';
+import type { NullPiiConfig } from '../src/types/index.js';
+import type { ScoredSpan } from '../src/types/scored-span.js';
 
 // The model is stubbed: each pass proposes the candidates `model.propose`
 // returns for its prompt, and the stub decoder keeps those that reach the
 // cut the engine hands it, as the real decoder does.
 const LONG_WORD_CHARS = vi.hoisted(() => 400);
 const model = vi.hoisted(() => ({
-  propose: (_labels: readonly string[]): DecodedSpan[] => [],
+  propose: (_labels: readonly string[]): ScoredSpan[] => [],
   prompts: [] as (readonly string[])[],
 }));
 
-vi.mock('../src/backend/backend.js', () => {
+vi.mock('../src/backend/backend.js', async () => {
+  const { emptyInference } = await import('./stub-model.js');
   class OrtBackend {
-    async infer(): Promise<{
-      logits: Float32Array;
-      textLength: number;
-      maxWidth: number;
-      numClasses: number;
-    }> {
-      return { logits: new Float32Array(0), textLength: 0, maxWidth: 1, numClasses: 0 };
+    async infer() {
+      return emptyInference(0);
     }
     async dispose(): Promise<void> {}
   }
@@ -34,52 +31,24 @@ vi.mock('../src/gliner-tokenizer.js', async () => {
   const actual = await vi.importActual<typeof import('../src/gliner-tokenizer.js')>(
     '../src/gliner-tokenizer.js',
   );
+  const { stubEncoding } = await import('./stub-model.js');
   class GlinerTokenizer {
-    async encode(
-      text: string,
-      labels: readonly string[],
-    ): Promise<{
-      inputIds: BigInt64Array;
-      attentionMask: BigInt64Array;
-      wordsMask: BigInt64Array;
-      numWords: number;
-      words: ReturnType<typeof actual.splitWords>;
-      seqLen: number;
-      truncated: boolean;
-    }> {
+    async encode(text: string, labels: readonly string[]) {
       model.prompts.push(labels);
       const words = actual.splitWords(text);
       // A word of `LONG_WORD_CHARS` or more fits no window under a prompt
       // of more than one label, as a long token under the default's: the
       // encoder keeps the words before it.
       const long = words.findIndex((w) => w.charEnd - w.charStart >= LONG_WORD_CHARS);
-      if (labels.length > 1 && long >= 0) {
-        return {
-          inputIds: BigInt64Array.from([0n]),
-          attentionMask: BigInt64Array.from([1n]),
-          wordsMask: BigInt64Array.from([0n]),
-          numWords: long,
-          words: words.slice(0, long),
-          seqLen: 1,
-          truncated: true,
-        };
-      }
-      return {
-        inputIds: BigInt64Array.from([0n]),
-        attentionMask: BigInt64Array.from([1n]),
-        wordsMask: BigInt64Array.from([0n]),
-        numWords: words.length,
-        words,
-        seqLen: 1,
-        truncated: false,
-      };
+      if (labels.length > 1 && long >= 0) return stubEncoding(words.slice(0, long), true);
+      return stubEncoding(words);
     }
   }
   return { ...actual, GlinerTokenizer };
 });
 
 vi.mock('../src/gliner-decoder.js', () => ({
-  decodeGlinerLogits: (...args: unknown[]): DecodedSpan[] => {
+  decodeGlinerLogits: (...args: unknown[]): ScoredSpan[] => {
     const labels = args[5] as readonly string[];
     const cut = args[6] as (label: string) => number;
     return model.propose(labels).filter((s) => labels.includes(s.label) && s.score >= cut(s.label));
@@ -108,11 +77,14 @@ const SECRETS_ONLY = [
   'private_title',
 ] as const;
 
-const at = (text: string, value: string, label: string, score: number): DecodedSpan => {
+const at = (text: string, value: string, label: string, score: number): ScoredSpan => {
   const start = text.indexOf(value);
   if (start < 0) throw new Error(`${value} not in ${text}`);
   return { label, start, end: start + value.length, score };
 };
+const engine = (config: NullPiiConfig): NullPii =>
+  new NullPii({ modelDir: '/fake', backend: 'cpu', ...config });
+
 /** Whether a pass's prompt is the secret pass's: `secret` is in it, and
  * `account_number` (which the default prompts) is not. */
 const isSecretPass = (labels: readonly string[]) =>
@@ -208,9 +180,7 @@ describe('the secret pass in the engine', () => {
       isSecretPass(labels)
         ? [at(text, value, 'secret', 0.4)]
         : [at(text, value, 'account_number', 0.9)];
-    const n = new NullPii({
-      modelDir: '/fake',
-      backend: 'cpu',
+    const n = engine({
       disabledCategories: [...SECRETS_ONLY],
     });
     const out = await n.sanitize(text);
@@ -220,20 +190,17 @@ describe('the secret pass in the engine', () => {
   });
 
   it('leaves readable a word only the secret pass flags', async () => {
-    // #92: with `secret` prompted alone the model flags `code`; the
-    // default's prompt finds nothing there.
+    // With `secret` prompted alone the model flags `code`; the default
+    // prompt finds nothing there.
     const text = 'code';
     model.propose = (labels) => (isSecretPass(labels) ? [at(text, 'code', 'secret', 0.106)] : []);
-    const n = new NullPii({
-      modelDir: '/fake',
-      backend: 'cpu',
+    const n = engine({
       disabledCategories: [...SECRETS_ONLY],
     });
     const out = await n.sanitize(text);
     expect(out.spans).toEqual([]);
     expect(out.sanitized).toBe(text);
-    // Nothing seen by the first pass: the secret pass could keep nothing,
-    // so it does not run.
+    // The first pass saw nothing, so the secret pass would keep nothing.
     expect(model.prompts.filter(isSecretPass)).toHaveLength(0);
     await n.dispose();
   });
@@ -247,9 +214,7 @@ describe('the secret pass in the engine', () => {
       isSecretPass(labels)
         ? [at(text, email, 'private_person', 0.8)]
         : [at(text, email, 'private_email', 0.9)];
-    const n = new NullPii({
-      modelDir: '/fake',
-      backend: 'cpu',
+    const n = engine({
       recognizers: 'none',
       disabledCategories: ['private_email', 'account_number', 'private_date'],
     });
@@ -264,9 +229,7 @@ describe('the secret pass in the engine', () => {
       at(text, 'sk-test-123', 'account_number', 0.9),
       at(text, 'sk-test-123', 'secret', 0.3),
     ];
-    const n = new NullPii({
-      modelDir: '/fake',
-      backend: 'cpu',
+    const n = engine({
       recognizers: 'none',
       disabledCategories: ['account_number'],
     });
@@ -283,9 +246,7 @@ describe('the secret pass in the engine', () => {
     // The secret pass is the prompt without the readable `private_url`.
     model.propose = (labels) =>
       labels.includes('private_url') ? [] : [at(text, token, 'secret', 0.3)];
-    const n = new NullPii({
-      modelDir: '/fake',
-      backend: 'cpu',
+    const n = engine({
       disabledCategories: ['private_url', 'private_date'],
     });
     const out = await n.sanitize(text);
@@ -298,9 +259,7 @@ describe('the secret pass in the engine', () => {
     const token = 'Qm7Xv2Lp9Rk4'.repeat(40);
     const text = `token=${token}`;
     model.propose = (labels) => (isSecretPass(labels) ? [at(text, text, 'secret', 0.6)] : []);
-    const n = new NullPii({
-      modelDir: '/fake',
-      backend: 'cpu',
+    const n = engine({
       recognizers: 'none',
       disabledCategories: [...SECRETS_ONLY],
     });
@@ -313,11 +272,7 @@ describe('the secret pass in the engine', () => {
   it('runs one pass under the default and the everything policies', async () => {
     for (const disabledCategories of [undefined, []]) {
       model.prompts = [];
-      const n = new NullPii({
-        modelDir: '/fake',
-        backend: 'cpu',
-        ...(disabledCategories !== undefined && { disabledCategories }),
-      });
+      const n = engine(disabledCategories === undefined ? {} : { disabledCategories });
       await n.sanitize('hello there');
       expect(model.prompts).toHaveLength(1);
       await n.dispose();
@@ -325,9 +280,7 @@ describe('the secret pass in the engine', () => {
   });
 
   it('runs no secret pass when the policy leaves secrets readable', async () => {
-    const n = new NullPii({
-      modelDir: '/fake',
-      backend: 'cpu',
+    const n = engine({
       disabledCategories: ['secret', 'private_email', 'private_date'],
     });
     await n.sanitize('hello there');

@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** Ordered tuple of every PII category. Includes `'O'` (non-PII) at
- * index 0 as a structural placeholder — never emitted by the pipeline.
- * Source of truth for label provenance: {@link GLINER_MODEL_CATEGORIES}
- * (trained) + {@link GLINER_ZERO_SHOT_EXTRA} (prompted, zero-shot) +
- * {@link GLINER_EXTENDED_CATEGORIES} (quasi-identifiers and special
- * categories) + recognizer-only (`private_ip`, `private_mac`). */
+/** Every label; `'O'` (non-PII) is never emitted. `private_ip` and `private_mac` come only from
+ * recognizers. */
 export const PII_LABELS = [
   'O',
   'account_number',
@@ -29,15 +25,13 @@ export const PII_LABELS = [
   'secret',
 ] as const;
 
-/** Union of every label, including `'O'`. */
+/** Every label, `'O'` included. */
 export type PiiLabel = (typeof PII_LABELS)[number];
 
-/** Union of PII labels excluding `'O'` — the user-visible categories. */
+/** The user-visible categories: every label but `'O'`. */
 export type PiiCategory = Exclude<PiiLabel, 'O'>;
 
-/** Subset of {@link PiiCategory} the GLiNER base model was trained on.
- * Inference also prompts {@link GLINER_ZERO_SHOT_EXTRA}; pure recognizer-
- * pack labels (`private_ip`, `private_mac`) are never model-emitted. */
+/** The labels the GLiNER base model was trained on. */
 export const GLINER_MODEL_CATEGORIES = [
   'account_number',
   'private_address',
@@ -49,9 +43,7 @@ export const GLINER_MODEL_CATEGORIES = [
   'secret',
 ] as const satisfies readonly PiiCategory[];
 
-/** Labels prompted to GLiNER at inference but NOT in the trained set —
- * the base model generalises to them zero-shot. The recognizer pack
- * still emits structured matches; the model adds free-form prose. */
+/** Prompted zero-shot: not in the trained set. */
 export const GLINER_ZERO_SHOT_EXTRA = [
   'private_passport',
   'private_driver_license',
@@ -59,19 +51,8 @@ export const GLINER_ZERO_SHOT_EXTRA = [
   'private_geolocation',
 ] as const satisfies readonly PiiCategory[];
 
-/** Quasi-identifiers and GDPR special-category data. Alone they rarely
- * name a person; combined with each other or with context they often do,
- * and Art. 9 data (religion, political opinion, sexual orientation,
- * health) is sensitive in itself. Off by default (`DEFAULT_DISABLED_CATEGORIES`):
- * a disabled category is not prompted. When on, they are prompted after
- * the labels above, so the established prompt prefix is unchanged. Turn
- * them on through `NullPiiConfig.disabledCategories`.
- *
- * - `private_organization`: a company, employer or other organisation
- * - `private_occupation`: a job title, employment status or education level
- * - `private_demographic`: gender, sex, age, nationality, ethnicity, language
- * - `private_sensitive`: religion, political opinion, sexual orientation, health
- * - `private_title`: an honorific (`Mr.`, `Dr.`, `Avv.`) */
+/** Quasi-identifiers and GDPR Art. 9 data, off by default. Prompted after the labels above so
+ * the established prompt prefix is unchanged. */
 export const GLINER_EXTENDED_CATEGORIES = [
   'private_organization',
   'private_occupation',

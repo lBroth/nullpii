@@ -3,9 +3,6 @@
 import { createHash } from 'node:crypto';
 import { isStandInValue } from './stand-in-values.js';
 
-/** Post-match checksum / range validators wired via `Recognizer.validate`.
- * Each function below carries its own algorithm doc. */
-
 const BASE58_ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 const BASE58_INDEX = new Map<string, bigint>();
 for (let i = 0; i < BASE58_ALPHABET.length; i++) {
@@ -13,8 +10,7 @@ for (let i = 0; i < BASE58_ALPHABET.length; i++) {
   if (ch !== undefined) BASE58_INDEX.set(ch, BigInt(i));
 }
 
-/** BIP-0013 base58check: decode → payload + 4-byte checksum;
- * `SHA256(SHA256(payload))[:4]` must equal checksum. */
+/** Base58check (BIP-0013): the last 4 bytes must equal `SHA256(SHA256(payload))[:4]`. */
 export function base58CheckValid(addr: string): boolean {
   if (addr.length < 25 || addr.length > 35) return false;
   let n = 0n;
@@ -23,7 +19,6 @@ export function base58CheckValid(addr: string): boolean {
     if (idx === undefined) return false;
     n = n * 58n + idx;
   }
-  // Convert bigint to bytes (big-endian).
   const body: number[] = [];
   let v = n;
   while (v > 0n) {
@@ -47,18 +42,7 @@ export function base58CheckValid(addr: string): boolean {
   return checksum.equals(expected);
 }
 
-// ─── Luhn (credit card) ────────────────────────────────────────────
-
-/**
- * Luhn / mod-10 checksum for credit-card numbers. Strips any
- * `-`/`.`/space separators before validating. Returns `false` on
- * non-digit residue or length out of [13, 19].
- *
- * NB: the lower bound is 13 (smallest issued card today), not 12
- * — 12-digit Luhn-passing strings occur naturally in long phone
- * numbers and IDs; tagging them as `account_number` is a high-volume
- * FP source on bench corpora.
- */
+/** Luhn checksum of a 13-19 digit card number; 12-digit runs are mostly phones and ids. */
 export function luhnValid(value: string): boolean {
   const digits = value.replace(/[\s\-.]/g, '');
   if (digits.length < 13 || digits.length > 19) return false;
@@ -78,14 +62,7 @@ export function luhnValid(value: string): boolean {
   return sum % 10 === 0;
 }
 
-// ─── IBAN mod-97 ───────────────────────────────────────────────────
-
-/**
- * IBAN validator (ISO 13616). Rotates first 4 chars to the end,
- * substitutes letters A=10..Z=35, and checks `mod 97 === 1`.
- * Strips any whitespace separators (NBSP / U+202F included via the
- * `\s` class).
- */
+/** IBAN mod-97 check (ISO 13616), ignoring whitespace separators. */
 export function iban97Valid(value: string): boolean {
   const compact = value.replace(/\s+/g, '').toUpperCase();
   if (compact.length < 15 || compact.length > 34) return false;
@@ -96,7 +73,7 @@ export function iban97Valid(value: string): boolean {
     if (ch >= '0' && ch <= '9') buf += ch;
     else buf += (ch.charCodeAt(0) - 55).toString(); // A=10..Z=35
   }
-  // mod-97 over a long numeric string, processed in chunks.
+  // Chunked so the running number stays within double precision.
   let rem = 0;
   for (let i = 0; i < buf.length; i += 7) {
     rem = Number.parseInt(rem.toString() + buf.slice(i, i + 7), 10) % 97;
@@ -104,14 +81,7 @@ export function iban97Valid(value: string): boolean {
   return rem === 1;
 }
 
-// ─── Brazilian CPF (mod-11 × 2) ────────────────────────────────────
-
-/**
- * Brazilian CPF validator. 11 digits in `XXX.XXX.XXX-XX` form. Two
- * check digits computed by mod-11 over weighted sums; CPFs with all
- * 11 digits identical (e.g. `000.000.000-00`, `111.111.111-11`) are
- * valid by formula but rejected by convention.
- */
+/** Brazilian CPF check digits; all-same-digit CPFs pass the formula but are invalid. */
 export function cpfValid(value: string): boolean {
   const digits = value.replace(/[.\-]/g, '');
   if (digits.length !== 11) return false;
@@ -129,8 +99,6 @@ export function cpfValid(value: string): boolean {
   const d2 = calc(digits.slice(0, 10), 11);
   return d1 === Number(digits[9]) && d2 === Number(digits[10]);
 }
-
-// ─── Italian Codice Fiscale (16-char personal tax id) ──────────────
 
 const CF_ODD_VALUES: Record<string, number> = {
   '0': 1,
@@ -209,10 +177,8 @@ const CF_EVEN_VALUES: Record<string, number> = {
   Z: 25,
 };
 const CF_CHECK_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-/** Omocodia: the letters that stand for 0–9 when the tax office replaces
- * digits to tell apart two people with the same code. */
+/** Omocodia: letters standing for 0-9 when the tax office splits two people with the same code. */
 const CF_OMOCODIC_DIGITS = 'LMNPQRSTUV';
-/** 0-based positions of the seven digits a codice fiscale carries. */
 const CF_DIGIT_POSITIONS = [6, 7, 9, 10, 12, 13, 14] as const;
 const CF_DAY_POSITION = 9;
 const CF_FEMALE_DAY_OFFSET = 40;
@@ -220,12 +186,7 @@ const CF_MAX_DAY = 31;
 const CF_SHAPE =
   /^[A-Z]{6}[\dLMNPQRSTUV]{2}[A-EHLMPRST][\dLMNPQRSTUV]{2}[A-Z][\dLMNPQRSTUV]{3}[A-Z]$/;
 
-/**
- * The code with omocodic letters mapped back to digits, or `undefined`
- * when the substitution is not a valid one. The office replaces digits
- * from the rightmost leftwards, so letters may only fill a suffix of the
- * digit positions.
- */
+/** The office replaces digits from the right, so letters may only fill a suffix of the digits. */
 function cfDecodeDigits(cf: string): string | undefined {
   const chars = [...cf];
   let inSuffix = false;
@@ -235,27 +196,14 @@ function cfDecodeDigits(cf: string): string | undefined {
       inSuffix = true;
       chars[pos] = String(digit);
     } else if (inSuffix) {
-      // A digit after a replaced one: not a substitution the office makes.
       return undefined;
     }
   }
   return chars.join('');
 }
 
-/**
- * Italian Codice Fiscale validator. Format: 6 alpha + 2 digit +
- * month-letter (one of A-EHLMPRST) + 2 digit day + alpha + 3 digit +
- * 1 control letter. Case-insensitive.
- *
- * Omocodic codes, where the tax office replaced some digits with the
- * letters L–V, are valid when the letters fill a suffix of the digit
- * positions. The day (01–31, or 41–71 for women) is checked on the
- * decoded digits.
- *
- * Checksum: sum odd-position weights + even-position weights over
- * the first 15 chars, as written; (sum mod 26) maps to check letter
- * A-Z. Match against the 16th character.
- */
+/** Italian Codice Fiscale: shape, day of birth (41-71 for women) and control letter; omocodic
+ * codes included. */
 export function codiceFiscaleValid(value: string): boolean {
   const cf = value.toUpperCase();
   if (cf.length !== 16) return false;
@@ -271,8 +219,7 @@ export function codiceFiscaleValid(value: string): boolean {
   for (let i = 0; i < 15; i++) {
     const ch = cf[i];
     if (ch === undefined) return false;
-    // Position is 1-indexed for the official spec; odd positions in
-    // 1-indexed = even indices in 0-indexed.
+    // The spec counts from 1, so its odd positions are even indices.
     const isOddPosition = i % 2 === 0;
     const value = isOddPosition ? CF_ODD_VALUES[ch] : CF_EVEN_VALUES[ch];
     if (value === undefined) return false;
@@ -282,24 +229,15 @@ export function codiceFiscaleValid(value: string): boolean {
   return expected !== undefined && expected === cf[15];
 }
 
-// ─── Italian Partita IVA ─────────────────────────────────────────────
-
 const PIVA_DIGITS = 11;
 const PIVA_OFFICE_START = 7;
 const PIVA_OFFICE_END = 10;
 const PIVA_MAX_PROVINCE_OFFICE = 100;
-/** Office codes outside 001–100: 120 and 121 (non-residents and
- * non-commercial bodies), 888 and 999 (assigned by the central office). */
+/** Non-residents, non-commercial bodies, and the central office's own codes. */
 const PIVA_SPECIAL_OFFICES: ReadonlySet<number> = new Set([120, 121, 888, 999]);
 const PIVA_COUNTRY_PREFIX = /^IT\s?/i;
 
-/**
- * Italian Partita IVA (VAT number) validator, with or without the `IT`
- * country prefix: 11 digits, an office code (digits 8–10) that the tax
- * office assigns, and the Luhn-style check digit of DPR 633/1972.
- *
- * For a sole trader or a freelancer the number identifies a person.
- */
+/** Italian Partita IVA, `IT` prefix optional: office code and DPR 633/1972 check digit. */
 export function partitaIvaValid(value: string): boolean {
   const digits = value.replace(PIVA_COUNTRY_PREFIX, '');
   if (!/^\d{11}$/.test(digits)) return false;
@@ -310,7 +248,6 @@ export function partitaIvaValid(value: string): boolean {
   let sum = 0;
   for (let i = 0; i < PIVA_DIGITS - 1; i++) {
     let d = Number(digits[i]);
-    // Even 1-indexed positions are doubled, digit sum kept.
     if (i % 2 === 1) {
       d *= 2;
       if (d > 9) d -= 9;
@@ -320,22 +257,7 @@ export function partitaIvaValid(value: string): boolean {
   return (10 - (sum % 10)) % 10 === Number(digits[PIVA_DIGITS - 1]);
 }
 
-// ─── MAC address (reject reserved / non-personal values) ───────────
-
-/**
- * Treat a syntactically-valid MAC address as PII only if it doesn't
- * fall into a well-known reserved range. Rejects:
- *
- *   - broadcast: `ff:ff:ff:ff:ff:ff`
- *   - null: `00:00:00:00:00:00`
- *   - IPv4 multicast: `01:00:5e:*`
- *   - IPv6 multicast: `33:33:*`
- *   - STP / bridge multicast: `01:80:c2:*`
- *
- * These identify protocol groups or uninitialised state, not a
- * device assignable to a person. Matches the convention used by
- * `core:ip` for `0.0.0.0` / `127.0.0.1` / link-local etc.
- */
+/** False for broadcast, null and multicast MACs, which identify no device. */
 export function macAddressNonReserved(value: string): boolean {
   const hex = value.replace(/[-:]/g, '').toLowerCase();
   if (hex.length !== 12 || !/^[0-9a-f]{12}$/.test(hex)) return false;
@@ -346,8 +268,6 @@ export function macAddressNonReserved(value: string): boolean {
   if (hex.startsWith('0180c2')) return false; // STP / bridge multicast
   return true;
 }
-
-// ─── VIN (ISO 3779 mod-11 weighted check digit) ────────────────────
 
 const VIN_TRANSLIT: Record<string, number> = {
   A: 1,
@@ -386,15 +306,7 @@ const VIN_TRANSLIT: Record<string, number> = {
 };
 const VIN_WEIGHTS = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2];
 
-/**
- * Vehicle Identification Number (ISO 3779). 17 chars excluding `I`,
- * `O`, `Q` (avoid digit confusion). Check digit at position 9
- * (0-indexed 8) computed as `sum(translit[i] * weight[i]) mod 11`,
- * with remainder 10 represented as `X`. Note: pre-1981 VINs and
- * some non-North-American manufacturers omit the check digit — this
- * validator only passes strict ISO 3779; relax to syntactic match
- * if your dataset includes legacy VINs.
- */
+/** VIN check digit (ISO 3779). Pre-1981 and some non-North-American VINs have none and fail. */
 export function vinValid(value: string): boolean {
   const vin = value.toUpperCase();
   if (vin.length !== 17) return false;
@@ -414,15 +326,7 @@ export function vinValid(value: string): boolean {
   return vin[8] === expected;
 }
 
-// ─── Geolocation (lat/lon range) ───────────────────────────────────
-
-/**
- * A bare decimal in `[-90, 90]` or `[-180, 180]` is far too common in
- * arbitrary text to flag in isolation (any percentage, score, sensor
- * reading would match). This validator is intended for the paired
- * `lat,lon` recognizer below — passed a single string of the form
- * `"<lat>, <lon>"` (any whitespace between).
- */
+/** A `"<lat>, <lon>"` pair in range, except 0,0. */
 export function latLonPairInRange(value: string): boolean {
   const parts = value.split(/[,\s]+/).filter((p) => p.length > 0);
   if (parts.length !== 2) return false;
@@ -431,31 +335,19 @@ export function latLonPairInRange(value: string): boolean {
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return false;
   if (lat < -90 || lat > 90) return false;
   if (lon < -180 || lon > 180) return false;
-  // Reject the obvious null-island / origin point — almost always a
-  // sensor default or test value, not a real location.
+  // Null island is a sensor default or test value, not a location.
   if (lat === 0 && lon === 0) return false;
   return true;
 }
 
-// ─── Credentials in HTTP headers and URLs ──────────────────────────
-
-/** Longest user-id and password a `Basic` credential is taken to hold. */
 const MAX_BASIC_USER_ID = 128;
 const MAX_BASIC_PASSWORD = 256;
-/** What `Buffer#toString('utf8')` puts in place of an invalid sequence. */
 const UTF8_REPLACEMENT = '�';
 const TRAILING_PADDING = /=+$/;
-/** What a `Basic` user-id never holds: whitespace, a quote or a brace
- * (a JSON or template fragment is not one). */
+/** Rules out JSON and template fragments. */
 const NOT_IN_BASIC_USER_ID = /[\s{}"]/;
 
-/**
- * RFC 7617 `Basic` credentials: canonical base64 of `user-id ":"
- * password` in UTF-8. The user-id is non-empty and holds no whitespace,
- * quote or brace (a JSON or template fragment is not one), neither part
- * holds a control character, and the password is non-empty. A word that
- * merely follows `basic` in prose does not decode to that.
- */
+/** Canonical base64 of `user:password` (RFC 7617), so a word after `basic` in prose fails. */
 export function basicCredentialsValid(value: string): boolean {
   const bytes = Buffer.from(value, 'base64');
   const canonical = bytes.toString('base64').replace(TRAILING_PADDING, '');
@@ -470,7 +362,6 @@ export function basicCredentialsValid(value: string): boolean {
   return !NOT_IN_BASIC_USER_ID.test(user) && !hasControlChar(decoded);
 }
 
-/** True when `s` holds a C0 control character or DEL. */
 function hasControlChar(s: string): boolean {
   for (let i = 0; i < s.length; i++) {
     const c = s.charCodeAt(i);
@@ -479,12 +370,10 @@ function hasControlChar(s: string): boolean {
   return false;
 }
 
-/** A template or format reference standing for the password
- * (`${DB_PASSWORD}`, `$PASS`, `%(password)s`). */
+/** `${DB_PASSWORD}`, `$PASS`, `%(password)s`. */
 const USERINFO_PASSWORD_REFERENCE = /^(?:\$|%\()/;
-/** True when the password in a URL's userinfo is a literal, not a
- * reference to one, a mask, a placeholder or a stand-in word
- * (`stand-in-values.ts`): what `core:url-userinfo-password` keeps. */
+/** A literal password in URL userinfo, not a reference or stand-in: what
+ * `core:url-userinfo-password` keeps. */
 export function userinfoPasswordLiteral(value: string): boolean {
   return !USERINFO_PASSWORD_REFERENCE.test(value) && !isStandInValue(value);
 }
@@ -492,8 +381,7 @@ export function userinfoPasswordLiteral(value: string): boolean {
 const ASCII_LETTER = /[A-Za-z]/;
 const DIGIT = /\d/;
 
-/** True when `value` holds an ASCII letter and a digit: a token, not a
- * word or a name. */
+/** An ASCII letter and a digit: a token, not a word or a name. */
 export function hasLetterAndDigit(value: string): boolean {
   return ASCII_LETTER.test(value) && DIGIT.test(value);
 }

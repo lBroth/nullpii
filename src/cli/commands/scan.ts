@@ -53,10 +53,7 @@ export function registerScan(program: Command): void {
 }
 
 async function runNdjson(engine: NullPii): Promise<void> {
-  // `process.stdout.write` is block-buffered when piped (~64KB), so the
-  // Python bench harness blocks on readline() and the subprocess looks
-  // hung even though it's still inferring. `fs.writeSync(1, ...)` calls
-  // write(2) directly on the stdout fd — synchronous, unbuffered.
+  // Piped stdout is block-buffered, so a reader waiting per line would hang: write unbuffered.
   const writeLine = (s: string): void => {
     writeSync(1, s);
   };

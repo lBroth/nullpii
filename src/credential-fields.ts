@@ -14,46 +14,18 @@ import { isStandInValue } from './stand-in-values.js';
 import { isCharAt } from './text-edges.js';
 import type { RecognizerSpan } from './types/index.js';
 
-/**
- * A literal after a credential-named key (`credential-keys.ts`): the
- * password in `db_password=…`, `"passwd": "…"`, `--password …`, the
- * token in `api_key: …`, `"user_token"=>"…"`, `jwt_secret=…`. Only the
- * value is masked; the key stays readable.
- *
- * Code names credentials far more often than it holds them, so the
- * value must be a literal: never a reference (`${DB_PASSWORD}`,
- * `$PASS`, `%(password)s`, `process.env.X`, `os.environ[…]`,
- * `config.password`, `request.form[`, `DB_PASSWORD`, a variable such as
- * `hashedPassword`), a call (`getpass()`), a placeholder or a stand-in
- * (`<password>`, `⟦pw⟧`, `stand-in-values.ts`: `your_token_here`, `xxx`,
- * `****`, `string`, `null`, `changeme`), a path (`./secret.txt`,
- * `/run/secrets/db_password`), a URL, or a UUID (an id: `uuid-filter.ts`
- * keeps one after a credential key masked when the model flags it). A
- * password is at least {@link MIN_PASSWORD_CHARS} characters, a token at
- * least {@link MIN_TOKEN_CHARS} with a letter and a digit.
- */
+// The value after a credential-named key (`db_password=…`, `api_key: …`); the key stays.
+// Code names credentials far more often than it holds them, so only literals count: never a
+// reference, call, placeholder, stand-in, path, URL or UUID.
 
-/** Shortest literal taken for a password. */
 const MIN_PASSWORD_CHARS = 6;
-/** Shortest literal taken for a token, which also needs a letter and a digit. */
 const MIN_TOKEN_CHARS = 16;
-/** Longest key looked back for from its last word. */
 const MAX_KEY_CHARS = 64;
-/** A command-line flag's dashes. */
 const FLAG_PREFIX = /^-{1,2}/;
 const LONG_FLAG = '--';
-/** Longest value taken. */
 const MAX_VALUE_CHARS = 256;
-/** Characters that end an unquoted value: blanks, quotes, and the
- * punctuation that ends a value in code and URLs. */
 const UNQUOTED_VALUE_CHARS = '[^\\s"\'`,;&#)}\\]<>]';
 
-/**
- * The key's last words, an optional closing quote or bracket, the
- * separator (`=`, `:`, `:=`, `=>`, or blanks after a `--flag`) on the
- * same line, an optional opening quote, and the value: up to a blank,
- * quote, or the punctuation that ends a value in code and URLs.
- */
 function fieldPattern(value: CredentialValue): RegExp {
   return new RegExp(
     `(?<key>${credentialKeySource(value)})["'\`]?\\]?(?<sep>[ \\t]{0,16}(?::=|=>|=|:)[ \\t]{0,16}|[ \\t]{1,16})["'\`]?(?<value>${UNQUOTED_VALUE_CHARS}{1,${MAX_VALUE_CHARS}})`,
@@ -61,80 +33,46 @@ function fieldPattern(value: CredentialValue): RegExp {
   );
 }
 
-/** Pattern of `core:password-field`: a value after a password-named key. */
 export const PASSWORD_FIELD_PATTERN = fieldPattern('password');
-/** Pattern of `core:token-field`: a value after a token-named key. */
 export const TOKEN_FIELD_PATTERN = fieldPattern('token');
 
-/** Starts of a value that is not a literal: references and templates
- * (`$`, `%`, `{`, the `⟦` of a template slot), calls and groupings, tags
- * and placeholders (`<`, `[`, `!` of a YAML tag), masks (`*`),
- * decorators and handles (`@`). */
+/** References, templates, calls, tags, masks and handles (`$`, `{`, `⟦`, `<`, `!`, `*`, `@`). */
 const NOT_LITERAL_START = /^[$%{(<[*@!⟦]/;
-/** A dotted reference: `config.password`, `settings.DB_PASS`, `process.env.TOKEN`. */
 const DOTTED_REFERENCE = /^[A-Za-z_][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/;
-/** A subscript: `request.form[`, `params[`, `data["`. */
 const SUBSCRIPT = /^[A-Za-z_$][\w$.]*\[/;
-/** A URL: the value is where a credential lives, not the credential
- * (one in the URL's userinfo is `core:url-userinfo-password`'s). */
+// A URL says where a credential lives; its userinfo is `core:url-userinfo-password`'s.
 const URL_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
-/** An identifier of words, as a variable is named: letters only, with
- * `_` between words or camelCase humps (a password mixes in digits). */
+/** Letters only, as a variable is named; a password mixes in digits. */
 const WORD_IDENTIFIER = /^[A-Za-z]+(?:_[A-Za-z]+)*$/;
-/** An environment lookup written without a call (`os.environ[`). */
 const ENV_LOOKUP = /^(?:os\.environ|process\.env|ENV)\b/;
-/** An environment variable's name: `DB_PASSWORD`, `API_TOKEN`. */
 const ENV_NAME = /^[A-Z][A-Z0-9]*_[A-Z0-9_]*$/;
-/** A path: relative (`./`, `../`), home (`~/`) or a drive (`C:\`). */
 const RELATIVE_PATH = /^(?:\.{1,2}|~)[/\\]|^[A-Za-z]:[/\\]/;
-/** An absolute path of at least two segments. A leading `/` alone is
- * not a path: base64 can start with one. */
+/** Two segments at least: base64 can start with a `/`. */
 const ABSOLUTE_PATH = /^(?:\/[\w.-]+){2,}\/?$/;
-/** A path segment as people name them: lowercase, Capitalised or
- * UPPERCASE words, digits, `.`, `_`, `-`; not random base64. */
+/** Lower-case, Capitalised or UPPER-case segments, as people name them; not random base64. */
 const PATH_SEGMENT = /^(?:[a-z0-9_.-]+|[A-Z][a-z0-9_.-]*|[A-Z0-9_.-]+)$/;
-/** A UUID, any version. */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/** An ISO 8601 date or timestamp (`2024-01-01`, `2024-01-01T10:00:00Z`):
- * after a key whose last word is `token` or `session`, when a session
- * started or a token expires, not the credential. After any other
- * credential key (`password`, `secret`, `api_key`) it can be the
- * credential (a birth date), and stays masked. */
+/** After a `token` or `session` key this is an expiry, not the credential; after `password` it
+ * can be the credential (a birth date). */
 const ISO_TIMESTAMP =
   /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d{1,9})?)?)?(?:Z|[+-]\d{2}:?\d{2})?$/;
-/** The name of a secret in Google Secret Manager,
- * `projects/<p>/secrets/<name>[/versions/<v>]`: where a secret lives,
- * not what it is. */
 const GOOGLE_SECRET_NAME = /^projects\/[\w.-]+\/secrets\/[\w.-]+(?:\/versions\/[\w.-]+)?$/;
-/** An AWS region, and the account an ARN names. */
 const AWS_REGION = '[a-z]{2}(?:-[a-z]+){1,2}-\\d';
 const AWS_ACCOUNT = '\\d{12}';
-/** An AWS ARN with all its parts, where a resource lives, not what it
- * is: a real partition, a service, a real region or none (a global
- * service such as IAM), a 12-digit account and a resource
- * (`arn:aws:secretsmanager:us-east-1:123456789012:secret:db-AbCdEf`), or
- * an S3 bucket, which has neither region nor account
- * (`arn:aws:s3:::backups/db`). A value that only starts like one
- * (`arn:aws:x:y::Hunter2`) is still a secret. */
+/** Complete ARNs only: a value that merely starts like one (`arn:aws:x:y::Hunter2`) is secret. */
 const AWS_ARN = new RegExp(
   `^arn:${AWS_PARTITION}:(?:s3:::[\\w.-]{3,63}(?:/\\S*)?|[a-z0-9-]{2,32}:(?:${AWS_REGION})?:${AWS_ACCOUNT}:[\\w./:+=@,*-]+)$`,
 );
 
-/** True when `value`, after a key of kind `kind`, names where a secret
- * lives (a Google Secret Manager name, an AWS ARN), not the secret.
- * Never after a password key: a password may be written in that shape
- * (`projects/p/secrets/Hunter22`). */
+/** Never after a password key: a password may have that shape (`projects/p/secrets/Hunter22`). */
 function namesSecretResource(kind: CredentialValue, value: string): boolean {
   if (kind === 'password') return false;
   return GOOGLE_SECRET_NAME.test(value) || AWS_ARN.test(value);
 }
 const LETTER = /[A-Za-z]/;
 const DIGIT = /\d/;
-/** Characters a key is written with. */
 const KEY_CHAR = /[A-Za-z0-9_.-]/;
 
-/** True when `value` is a literal, not a reference, call, placeholder,
- * type, path, URL or UUID. */
 export function isCredentialLiteral(value: string): boolean {
   if (NOT_LITERAL_START.test(value) || value.includes('(')) return false;
   if (DOTTED_REFERENCE.test(value) || SUBSCRIPT.test(value) || URL_SCHEME.test(value)) return false;
@@ -143,16 +81,11 @@ export function isCredentialLiteral(value: string): boolean {
   return !isPathShaped(value);
 }
 
-/** True when `value` is a variable named for a credential (`hashedPassword`,
- * `new_password`, `accessToken`): code passing one on, not its value. */
+/** `hashedPassword`, `accessToken`: code passing a credential on, not its value. */
 function isCredentialVariable(value: string): boolean {
   return WORD_IDENTIFIER.test(value) && credentialNameValue(value) !== null;
 }
 
-/** True when `value` reads as a file path: relative (`./`, `../`, `~/`),
- * on a drive (`C:\\`), or absolute with two or more named segments
- * (`/usr/local/bin/tool`; base64 can start with a `/`, but its segments
- * mix cases at random). */
 function isPathShaped(value: string): boolean {
   if (RELATIVE_PATH.test(value)) return true;
   if (!ABSOLUTE_PATH.test(value)) return false;
@@ -162,31 +95,22 @@ function isPathShaped(value: string): boolean {
     .every((s) => PATH_SEGMENT.test(s));
 }
 
-/** True when `sep` separates the key `rawKey` from its value: a
- * separator such as `=` or `:`, or blanks after a `--flag`. */
+/** Blanks separate a key from its value only after a `--flag`. */
 function separatesKeyAndValue(sep: string, rawKey: string): boolean {
   return sep.trim() !== '' || rawKey.startsWith(LONG_FLAG);
 }
 
-/** True when `value` is long enough, and varied enough, for a `kind` value. */
 function fitsValue(kind: CredentialValue, value: string): boolean {
   if (kind === 'password') return value.length >= MIN_PASSWORD_CHARS;
   return value.length >= MIN_TOKEN_CHARS && LETTER.test(value) && DIGIT.test(value);
 }
 
-/** The whole key that ends with the words the pattern matched at `start`. */
 function keyBefore(text: string, start: number, end: number): string {
   let i = start;
   while (i > 0 && end - i < MAX_KEY_CHARS && KEY_CHAR.test(text.charAt(i - 1))) i--;
   return text.slice(i, end);
 }
 
-/**
- * `Recognizer.span` hook of the field recognizers: the value of a match
- * of {@link fieldPattern}, or `null` when its key does not name a `kind`
- * credential, a blank separator follows anything but a `--flag`, or the
- * value is not a literal of that kind.
- */
 function fieldSpan(kind: CredentialValue, m: RegExpExecArray, text: string): RecognizerSpan | null {
   const words = m.groups?.key;
   const sep = m.groups?.sep;
@@ -199,8 +123,6 @@ function fieldSpan(kind: CredentialValue, m: RegExpExecArray, text: string): Rec
   return valueSpan({ kind, key, rawKey, sep }, text, end - value.length, value);
 }
 
-/** A field's key as read: the kind of value it names, as written and
- * without a flag's dashes, and the separator before the value. */
 interface FieldKey {
   readonly kind: CredentialValue;
   readonly key: string;
@@ -208,8 +130,6 @@ interface FieldKey {
   readonly sep: string;
 }
 
-/** The span of `value`, at `start` after the key `field`, or `null`
- * when it is no credential for that key. */
 function valueSpan(
   field: FieldKey,
   text: string,
@@ -227,19 +147,14 @@ function valueSpan(
   return { start, end: start + value.length };
 }
 
-/** What a quote opened right before `start` holds, up to its closing
- * quote within {@link MAX_VALUE_CHARS}, or `value` when none closes it.
- * A value is left readable for its shape (a timestamp, a state word, a
- * secret's name) only when all it holds has that shape: the part before
- * the first `&` or `;` of `"visible&x=…"` is no state word. */
+/** The whole quoted value, so its shape is judged on all of it: `"visible&x=…"` is no state. */
 function quotedContent(text: string, start: number, value: string): string {
   const quote = text.charAt(start - 1);
   const close = text.slice(start, start + MAX_VALUE_CHARS + 1).indexOf(quote);
   return close < 0 ? value : text.slice(start, start + close);
 }
 
-/** Values of a flag or a state, any case: after an interface-action
- * key (`showPassword: visible`), the state of a control, not a password. */
+/** After a UI-action key (`showPassword: visible`) these are a control's state, not a password. */
 const UI_STATE_WORDS: ReadonlySet<string> = new Set([
   'true',
   'false',
@@ -258,57 +173,40 @@ const UI_STATE_WORDS: ReadonlySet<string> = new Set([
 ]);
 const QUOTES = '"\'`';
 
-/** `Recognizer.span` hook of `core:password-field`. */
 export function passwordFieldSpan(m: RegExpExecArray, text: string): RecognizerSpan | null {
   return fieldSpan('password', m, text);
 }
 
-/** `Recognizer.span` hook of `core:token-field`. */
 export function tokenFieldSpan(m: RegExpExecArray, text: string): RecognizerSpan | null {
   return fieldSpan('token', m, text);
 }
 
-/**
- * Pattern of `core:symmetric-key-field`: base64 after a key whose last
- * word is `key` (`--key=`, `encryption_key: `, `APP_KEY=base64:`,
- * `cipherKey = "`, `fernet_key=`). The key and the size are checked by
- * {@link symmetricKeyFieldSpan}. A value followed by `.` is a file name
- * (`client.key`), not a key.
- */
+// A value followed by `.` is a file name (`client.key`), not a key.
 export const SYMMETRIC_KEY_FIELD_PATTERN =
   /(?<key>key|KEY|Key)["'`]?\]?(?<sep>[ \t]{0,16}(?::=|=>|=|:)[ \t]{0,16}|[ \t]{1,16})["'`]?(?<value>(?:base64:)?[A-Za-z0-9+/_-]{16,90}={0,2})(?![A-Za-z0-9+/=_.-])/g;
 
-/** Byte lengths of a symmetric key: AES-128, -192 and -256, and a 512-bit HMAC key. */
+/** AES-128, -192 and -256, and a 512-bit HMAC key. */
 const SYMMETRIC_KEY_BYTES = new Set([16, 24, 32, 64]);
-/** The prefix Laravel writes before its base64 `APP_KEY`. */
+/** Laravel's `APP_KEY` prefix. */
 const BASE64_PREFIX = 'base64:';
-/** Base64 bits per character, bits per byte, and characters per padded quantum. */
 const BASE64_CHAR_BITS = 6;
 const BYTE_BITS = 8;
 const BASE64_QUANTUM = 4;
 const BASE64_PADDING = /=+$/;
-/** The two alphabets: standard (`+`, `/`) and URL-safe (`-`, `_`). */
 const BASE64_STANDARD_ONLY = /[+/]/;
 const BASE64_URL_ONLY = /[-_]/;
-/** `key` as the key's own last word: alone, after `_`, `.` or `-`, a
- * camelCase `Key` hump (`cipherKey`), or after an acronym (`AESKey`);
- * not the end of `monkey` or `turkey`. */
+/** `key` as the last word (`cipher_key`, `cipherKey`, `AESKey`), not the end of `monkey`. */
 const KEY_LAST_WORD = /(?:^|[_.-])(?:key|KEY|Key)$|[a-z0-9]Key$|[A-Z]{2}Key$/;
-/** Keys that name something other than a secret key: public halves,
- * database and cache keys, host, SSH and PGP keys (public, or a file's
- * name), and the WebSocket handshake's nonce (`Sec-WebSocket-Key`). */
 const NOT_SECRET_KEY =
   /(?:public|pub|foreign|sort|partition|cache|idempotency|host|ssh|gpg|pgp|websocket)[ _.-]?key$/i;
-/** The word before a key written with a blank (`public key:` of `wg show`). */
+/** `public key:` as `wg show` writes it. */
 const WORD_BEFORE_BLANK = /([A-Za-z]{1,32}) $/;
-/** Longest stretch looked back at for that word. */
 const MAX_WORD_BEFORE_CHARS = 33;
-/** Fewest `/`-separated parts of a value read as a path (`a/b/c`). */
 const MIN_PATH_PARTS = 3;
 const UPPER = /[A-Z]/;
 const LOWER = /[a-z]/;
 
-/** The number of bytes `value` decodes to, or `null` when it is not well-formed base64. */
+/** `null` when `value` is not well-formed base64. */
 function base64Bytes(value: string): number | null {
   const body = value.replace(BASE64_PADDING, '');
   if (body.length < value.length && value.length % BASE64_QUANTUM !== 0) return null;
@@ -316,9 +214,7 @@ function base64Bytes(value: string): number | null {
   return Math.floor((body.length * BASE64_CHAR_BITS) / BYTE_BITS);
 }
 
-/** True when `value` reads as a random symmetric key: base64 of a key's
- * size in one alphabet, mixing upper case, lower case and digits (hex and
- * words do not). URL-safe base64 counts only padded (a Fernet key), since
+/** Mixed case and digits rule out hex and words. URL-safe base64 counts only padded (Fernet):
  * names joined by `-` and `_` can have a key's length too. */
 function isSymmetricKey(value: string): boolean {
   const body = value.startsWith(BASE64_PREFIX) ? value.slice(BASE64_PREFIX.length) : value;
@@ -330,30 +226,20 @@ function isSymmetricKey(value: string): boolean {
   return bytes !== null && SYMMETRIC_KEY_BYTES.has(bytes);
 }
 
-/** True when `value` reads as a path of named parts (`uploads/2024/Q3/Report1`). */
 function isNamedPath(value: string): boolean {
   const parts = value.split('/');
   return parts.length >= MIN_PATH_PARTS && parts.every((p) => p === '' || PATH_SEGMENT.test(p));
 }
 
-/** The key as read with the one word before it when they are written
- * apart (`public key` → `public_key`), else the key itself. */
+/** `public key` reads as `public_key`. */
 function keyWithWordBefore(text: string, keyStart: number, key: string): string {
   const before = text.slice(Math.max(0, keyStart - MAX_WORD_BEFORE_CHARS), keyStart);
   const word = WORD_BEFORE_BLANK.exec(before)?.[1];
   return word === undefined ? key : `${word}_${key}`;
 }
 
-/**
- * `Recognizer.span` hook of `core:symmetric-key-field`: the value of a
- * match of {@link SYMMETRIC_KEY_FIELD_PATTERN}, or `null` when `key` is
- * not the key's own last word; the key, with the word before it when
- * written apart, names a public, database, cache, host, SSH, PGP or
- * WebSocket key, interface text or a page of results, or a credential
- * `core:token-field` takes (`api_key`, `secret_key`); a blank separator
- * follows anything but a `--flag`; or the value is a path, or not base64
- * of 16, 24, 32 or 64 bytes. Laravel's `base64:` prefix stays readable.
- */
+/** Keys `core:token-field` takes (`api_key`, `secret_key`) are left to it. Laravel's `base64:`
+ * prefix stays readable. */
 export function symmetricKeyFieldSpan(m: RegExpExecArray, text: string): RecognizerSpan | null {
   const word = m.groups?.key;
   const sep = m.groups?.sep;

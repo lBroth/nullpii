@@ -10,6 +10,13 @@ const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9
 const PLACEHOLDER_RE = /\{\{PII_[A-Z_]+_\d+_[0-9a-f]{16}\}\}/;
 const SESSION_PREFIX_RE = /[0-9a-f]{16}/;
 
+/** A vault with one session, `id`, whose placeholder prefix is `p`. */
+function session() {
+  const v = new PiiVault();
+  const id = v.createSession();
+  return { v, id, p: expectedPrefix(id) };
+}
+
 describe('PiiVault.createSession', () => {
   it('returns a UUID v4', () => {
     const v = new PiiVault();
@@ -25,17 +32,14 @@ describe('PiiVault.createSession', () => {
 
 describe('PiiVault.sanitize', () => {
   it('replaces a single span with the typed session-tagged placeholder', () => {
-    const v = new PiiVault();
-    const id = v.createSession();
+    const { v, id } = session();
     const text = 'Hi John there.';
     const result = v.sanitize(text, [span('private_person', 3, 7, 'John')], id);
     expect(result.sanitized).toBe(`Hi {{PII_PRIVATE_PERSON_0_${expectedPrefix(id)}}} there.`);
   });
 
   it('replaces multiple spans of different labels correctly', () => {
-    const v = new PiiVault();
-    const id = v.createSession();
-    const p = expectedPrefix(id);
+    const { v, id, p } = session();
     const text = 'Email john@x.com or call 555-1212.';
     const spans = [
       span('private_email', 6, 16, 'john@x.com'),
@@ -48,9 +52,7 @@ describe('PiiVault.sanitize', () => {
   });
 
   it('assigns distinct indices to same-label spans', () => {
-    const v = new PiiVault();
-    const id = v.createSession();
-    const p = expectedPrefix(id);
+    const { v, id, p } = session();
     const text = 'Alice and Bob met.';
     const spans = [span('private_person', 0, 5, 'Alice'), span('private_person', 10, 13, 'Bob')];
     const result = v.sanitize(text, spans, id);
@@ -59,10 +61,8 @@ describe('PiiVault.sanitize', () => {
     );
   });
 
-  it('reuses one placeholder for a value that recurs in the text (#50)', () => {
-    const v = new PiiVault();
-    const id = v.createSession();
-    const p = expectedPrefix(id);
+  it('reuses one placeholder for a value that recurs in the text', () => {
+    const { v, id, p } = session();
     const text = 'Mario saw Lucia, then Mario left.';
     const spans = [
       span('private_person', 0, 5, 'Mario'),
@@ -76,10 +76,8 @@ describe('PiiVault.sanitize', () => {
     expect(v.restore(result.sanitized, id).restored).toBe(text);
   });
 
-  it('reuses the placeholder across calls in one session (#50)', () => {
-    const v = new PiiVault();
-    const id = v.createSession();
-    const p = expectedPrefix(id);
+  it('reuses the placeholder across calls in one session', () => {
+    const { v, id, p } = session();
     const first = v.sanitize('to Mario', [span('private_person', 3, 8, 'Mario')], id);
     const second = v.sanitize('Mario replied', [span('private_person', 0, 5, 'Mario')], id);
     expect(first.sanitized).toBe(`to {{PII_PRIVATE_PERSON_0_${p}}}`);
@@ -87,9 +85,7 @@ describe('PiiVault.sanitize', () => {
   });
 
   it('keeps a differently spelled value apart, so restore stays byte-exact', () => {
-    const v = new PiiVault();
-    const id = v.createSession();
-    const p = expectedPrefix(id);
+    const { v, id, p } = session();
     const text = 'Mario and MARIO';
     const spans = [span('private_person', 0, 5, 'Mario'), span('private_person', 10, 15, 'MARIO')];
     const result = v.sanitize(text, spans, id);
@@ -100,9 +96,7 @@ describe('PiiVault.sanitize', () => {
   });
 
   it('gives the same value under two labels two placeholders', () => {
-    const v = new PiiVault();
-    const id = v.createSession();
-    const p = expectedPrefix(id);
+    const { v, id, p } = session();
     const text = 'Acme at Acme';
     const spans = [span('private_person', 0, 4, 'Acme'), span('private_address', 8, 12, 'Acme')];
     const result = v.sanitize(text, spans, id);
@@ -113,9 +107,7 @@ describe('PiiVault.sanitize', () => {
   });
 
   it('masks a value the session masked before, where the detector missed it', () => {
-    const v = new PiiVault();
-    const id = v.createSession();
-    const p = expectedPrefix(id);
+    const { v, id, p } = session();
     v.sanitize('Write to Mario', [span('private_person', 9, 14, 'Mario')], id);
     // A tool result echoing the value, which the detector did not flag.
     const echoed = v.sanitize('error: no user Mario.', [], id);
@@ -124,15 +116,13 @@ describe('PiiVault.sanitize', () => {
   });
 
   it('does not search a text for the values detected in it', () => {
-    const v = new PiiVault();
-    const id = v.createSession();
+    const { v, id } = session();
     const r = v.sanitize('Mario wrote; Mario left', [span('private_person', 0, 5, 'Mario')], id);
     expect(r.spans).toHaveLength(1);
   });
 
   it('matches known values only as whole words, and not when shorter than three characters', () => {
-    const v = new PiiVault();
-    const id = v.createSession();
+    const { v, id } = session();
     v.sanitize(
       'Ann and Li',
       [span('private_person', 0, 3, 'Ann'), span('private_person', 8, 10, 'Li')],
@@ -153,8 +143,7 @@ describe('PiiVault.sanitize', () => {
   });
 
   it('preserves char offsets when many spans are present (back-to-front)', () => {
-    const v = new PiiVault();
-    const id = v.createSession();
+    const { v, id } = session();
     const text = 'a@x.com / b@y.com / c@z.com';
     const spans = [
       span('private_email', 0, 7, 'a@x.com'),
@@ -167,8 +156,7 @@ describe('PiiVault.sanitize', () => {
   });
 
   it('returns text unchanged when no spans are given', () => {
-    const v = new PiiVault();
-    const id = v.createSession();
+    const { v, id } = session();
     const r = v.sanitize('hello', [], id);
     expect(r.sanitized).toBe('hello');
     expect(r.spans).toEqual([]);
@@ -180,8 +168,7 @@ describe('PiiVault.sanitize', () => {
   });
 
   it('embeds the session prefix in every placeholder', () => {
-    const v = new PiiVault();
-    const id = v.createSession();
+    const { v, id } = session();
     const result = v.sanitize('Hi John', [span('private_person', 3, 7, 'John')], id);
     const match = PLACEHOLDER_RE.exec(result.sanitized);
     expect(match).not.toBeNull();
@@ -191,8 +178,7 @@ describe('PiiVault.sanitize', () => {
 
 describe('PiiVault.restore', () => {
   it('round-trips byte-for-byte for a typical input', () => {
-    const v = new PiiVault();
-    const id = v.createSession();
+    const { v, id } = session();
     const text = 'My name is Alice and email is alice@x.com.';
     const spans = [
       span('private_person', 11, 16, 'Alice'),
@@ -205,17 +191,14 @@ describe('PiiVault.restore', () => {
   });
 
   it('returns text unchanged when no placeholders are present', () => {
-    const v = new PiiVault();
-    const id = v.createSession();
+    const { v, id } = session();
     const r = v.restore('plain text, no placeholders here', id);
     expect(r.restored).toBe('plain text, no placeholders here');
     expect(r.replacements).toBe(0);
   });
 
   it('leaves unknown placeholders (with matching session prefix) as-is', () => {
-    const v = new PiiVault();
-    const id = v.createSession();
-    const p = expectedPrefix(id);
+    const { v, id, p } = session();
     const text = `text {{PII_SECRET_42_${p}}} foreign`;
     const r = v.restore(text, id);
     expect(r.restored).toBe(text);
@@ -249,8 +232,7 @@ describe('PiiVault.restore', () => {
 
 describe('PiiVault.destroySession', () => {
   it('subsequent sanitize/restore on a destroyed session throws', () => {
-    const v = new PiiVault();
-    const id = v.createSession();
+    const { v, id } = session();
     v.destroySession(id);
     expect(() => v.sanitize('x', [], id)).toThrow(SessionNotFoundError);
     expect(() => v.restore('x', id)).toThrow(SessionNotFoundError);
@@ -262,8 +244,7 @@ describe('PiiVault.destroySession', () => {
   });
 
   it('decrements sessionCount', () => {
-    const v = new PiiVault();
-    const id = v.createSession();
+    const { v, id } = session();
     expect(v.sessionCount).toBe(1);
     v.destroySession(id);
     expect(v.sessionCount).toBe(0);
@@ -281,8 +262,7 @@ describe('PiiVault.clear', () => {
   });
 
   it('subsequent sanitize on a cleared session throws', () => {
-    const v = new PiiVault();
-    const id = v.createSession();
+    const { v, id } = session();
     v.clear();
     expect(() => v.sanitize('x', [], id)).toThrow(SessionNotFoundError);
   });

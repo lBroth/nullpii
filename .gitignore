@@ -80,3 +80,6 @@ docs/.vitepress/cache/
 # Written by Claude Code when it loads the mod from this folder (types for the editor).
 packages/claude-code-mod/tsconfig.json
 packages/claude-code-mod/.claude-plugin/types/
+
+# Forge upload directory (built by packages/atlassian-forge/scripts/package.mjs)
+packages/atlassian-forge/out/

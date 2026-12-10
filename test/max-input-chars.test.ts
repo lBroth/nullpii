@@ -1,29 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Texts longer than `MAX_INPUT_CHARS`. `normalizeForDetection` and
-// `runRecognizers` pass a text over the cap through untouched (F-06: the
-// model would then run alone, with no signal), so `sanitize()` must never
-// hand them one: it reads a longer text in overlapping windows within the
-// cap (`segments.ts`) and masks it once. These tests run the recognizer
-// pack for real, with a model that finds nothing.
+// Texts longer than `MAX_INPUT_CHARS`: the preprocessors pass such a text
+// through untouched, so `sanitize()` reads it in windows within the cap.
+// The recognizer pack runs for real; the model finds nothing.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PROMPT_LABEL_COUNT } from './helpers.js';
 
-vi.mock('../src/backend/backend.js', () => {
+vi.mock('../src/backend/backend.js', async () => {
+  const { emptyInference } = await import('./stub-model.js');
   class OrtBackend {
-    async infer(): Promise<{
-      logits: Float32Array;
-      textLength: number;
-      maxWidth: number;
-      numClasses: number;
-    }> {
-      return {
-        logits: new Float32Array(0),
-        textLength: 0,
-        maxWidth: 1,
-        numClasses: PROMPT_LABEL_COUNT,
-      };
+    async infer() {
+      return emptyInference(PROMPT_LABEL_COUNT);
     }
     async dispose(): Promise<void> {}
   }
@@ -34,25 +22,10 @@ vi.mock('../src/gliner-tokenizer.js', async () => {
   const actual = await vi.importActual<typeof import('../src/gliner-tokenizer.js')>(
     '../src/gliner-tokenizer.js',
   );
+  const { stubEncoding } = await import('./stub-model.js');
   class GlinerTokenizer {
-    async encode(): Promise<{
-      inputIds: BigInt64Array;
-      attentionMask: BigInt64Array;
-      wordsMask: BigInt64Array;
-      numWords: number;
-      words: readonly string[];
-      seqLen: number;
-      truncated: boolean;
-    }> {
-      return {
-        inputIds: BigInt64Array.from([0n]),
-        attentionMask: BigInt64Array.from([1n]),
-        wordsMask: BigInt64Array.from([0n]),
-        numWords: 0,
-        words: [],
-        seqLen: 1,
-        truncated: false,
-      };
+    async encode() {
+      return stubEncoding([]);
     }
   }
   return { ...actual, GlinerTokenizer };
@@ -153,7 +126,7 @@ describe('texts longer than MAX_INPUT_CHARS', () => {
     expect(r.sanitized).not.toContain(EMAIL);
   });
 
-  it('leaves small input as before', async () => {
+  it('masks a small input in one pass', async () => {
     const r = await np.sanitize('Email me at a@acme.io.');
     expect(r.sanitized).not.toContain('a@acme.io');
   });

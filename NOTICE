@@ -67,6 +67,10 @@ in the npm package; see the README's install section):
                                            licence, intended use, and
                                            upstream attributions.
 
+  Unlike the npm package, the Jira app (packages/atlassian-forge) bundles
+  a smaller copy of these weights (4-bit, 43,000-piece vocabulary), with
+  its own NOTICE.
+
   Bench / eval datasets (used only to measure F1, never bundled in the
   npm package): see `packages/eval/datasets/README.md`. Each external
   dataset retains its own licence.

@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// F-22 · Compile-time PII-exclusion contract on the structured-log
-// fields. The vitest runtime check is a smoke; the real test is the
-// `@ts-expect-error` lines below — they FAIL the build if the
-// `LogFields` shape ever silently broadens to accept user-content
-// channels (`text`, `value`, `original`, `placeholder`, `prompt`, …).
+// The real test is the `@ts-expect-error` lines below: typecheck fails if
+// `LogFields` ever accepts a field that could carry user content.
 
 import { describe, expect, it } from 'vitest';
 import { logf } from '../src/log.js';
 
-describe('F-22 · logf', () => {
+describe('logf', () => {
   it('accepts allowlisted fields without throwing', () => {
     expect(() =>
       logf('test:scope', 'event.ok', {
@@ -23,21 +20,11 @@ describe('F-22 · logf', () => {
   });
 
   it('skips undefined fields from the formatted output', () => {
-    // Spread-with-conditional pattern (used at every callsite that has an
-    // optional traceId / etc.) means undefined values never reach logf at all.
     const fields = { spans: 1 } as const;
     expect(() => logf('test:scope', 'event.partial', fields)).not.toThrow();
   });
 
   it('LogFields type rejects PII-channel keys (compile-time contract)', () => {
-    // The block below MUST fail the TS compile if `LogFields` accidentally
-    // gains a PII-shaped channel. We use `// @ts-expect-error` so the
-    // assertion is inverted: tsc errors WITHOUT the directive, and
-    // succeeds WITH it iff the type rejects the key. If anyone ever adds
-    // `text?: string` to LogFields, all these lines silently lose their
-    // `@ts-expect-error` annotation and tsc flags them — a build failure
-    // surfaces the regression in CI.
-
     // @ts-expect-error — `text` is the user input; never allowed as a log field
     logf('test', 'evt', { text: 'pii-leak' });
     // @ts-expect-error — vault entry value; never allowed

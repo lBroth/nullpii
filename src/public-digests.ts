@@ -1,28 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * Subresource-integrity digests: `sha512-<base64>` and its siblings, as
- * lockfiles (`package-lock.json`, `yarn.lock`) and `<script integrity>`
- * attributes carry them. Each is the hash of a published artifact, so it
- * identifies a package tarball, not a person or a credential. The model
- * reads the base64 body as `secret` or `account_number` and masks pieces
- * of it, one per dependency.
- *
- * The prefix plus at least 20 base64 characters is the SRI grammar
- * (W3C Subresource Integrity, `hash-algo "-" base64-value`); requiring
- * the algorithm prefix keeps free-standing base64 (which can be a real
- * secret) out of scope.
- */
+// Lockfile integrity digests hash public tarballs, yet the model masks pieces of each.
+// The algorithm prefix is required, since bare base64 can be a real secret.
 const SRI_DIGEST = /\b(?:sha1|sha256|sha384|sha512)-[A-Za-z0-9+/]{20,}={0,2}/g;
 
-/**
- * Drop spans that lie entirely inside a subresource-integrity digest.
- * A span that extends past the digest is kept: it may carry something
- * the digest does not explain.
- *
- * @param spans - candidate spans, ML and recognizer, pre-dedupe
- * @param text - the text the span offsets index into
- */
+/** Drop spans lying entirely inside a subresource-integrity digest. */
 export function dropSpansInsidePublicDigests<T extends { start: number; end: number }>(
   spans: T[],
   text: string,

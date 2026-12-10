@@ -36,33 +36,22 @@ function buildLogits(
   return flat;
 }
 
+/** Decode `logits` over WORDS and LABELS, with a 0.5 cut by default. */
+function decode(logits: Float32Array, minScore: (label: string) => number = cut(0.5)) {
+  return decodeGlinerLogits(logits, TEXT_LEN, MAX_WIDTH, NUM_CLASSES, WORDS, LABELS, minScore);
+}
+
 describe('decodeGlinerLogits', () => {
   it('returns no spans when all logits are below threshold', () => {
     const logits = new Float32Array(TEXT_LEN * MAX_WIDTH * NUM_CLASSES).fill(-10);
-    const spans = decodeGlinerLogits(
-      logits,
-      TEXT_LEN,
-      MAX_WIDTH,
-      NUM_CLASSES,
-      WORDS,
-      LABELS,
-      cut(0.5),
-    );
+    const spans = decode(logits);
     expect(spans).toEqual([]);
   });
 
   it('decodes a single-word span with correct char offsets', () => {
     // High logit at start=1 (John), width=0 → span "John" at [3:7], class 0 (private_person).
     const logits = buildLogits([{ start: 1, width: 0, cls: 0, logit: 10 }]);
-    const spans = decodeGlinerLogits(
-      logits,
-      TEXT_LEN,
-      MAX_WIDTH,
-      NUM_CLASSES,
-      WORDS,
-      LABELS,
-      cut(0.5),
-    );
+    const spans = decode(logits);
     expect(spans).toHaveLength(1);
     expect(spans[0]).toMatchObject({
       label: 'private_person',
@@ -75,15 +64,7 @@ describe('decodeGlinerLogits', () => {
   it('decodes a multi-word span: width=1 covers two words', () => {
     // High logit at start=1 (John), width=1 → span "John Smith" at [3:13].
     const logits = buildLogits([{ start: 1, width: 1, cls: 0, logit: 10 }]);
-    const spans = decodeGlinerLogits(
-      logits,
-      TEXT_LEN,
-      MAX_WIDTH,
-      NUM_CLASSES,
-      WORDS,
-      LABELS,
-      cut(0.5),
-    );
+    const spans = decode(logits);
     expect(spans).toHaveLength(1);
     expect(spans[0]).toMatchObject({
       label: 'private_person',
@@ -99,15 +80,7 @@ describe('decodeGlinerLogits', () => {
       { start: 1, width: 1, cls: 0, logit: 5 }, // sigmoid ≈ 0.993
       { start: 2, width: 0, cls: 0, logit: 2 }, // sigmoid ≈ 0.881
     ]);
-    const spans = decodeGlinerLogits(
-      logits,
-      TEXT_LEN,
-      MAX_WIDTH,
-      NUM_CLASSES,
-      WORDS,
-      LABELS,
-      cut(0.5),
-    );
+    const spans = decode(logits);
     expect(spans).toHaveLength(1);
     expect(spans[0]).toMatchObject({ start: 3, end: 13 });
   });
@@ -119,15 +92,7 @@ describe('decodeGlinerLogits', () => {
       { start: 1, width: 0, cls: 0, logit: 5 },
       { start: 1, width: 1, cls: 0, logit: 2 },
     ]);
-    const spans = decodeGlinerLogits(
-      logits,
-      TEXT_LEN,
-      MAX_WIDTH,
-      NUM_CLASSES,
-      WORDS,
-      LABELS,
-      cut(0.5),
-    );
+    const spans = decode(logits);
     expect(spans).toHaveLength(1);
     expect(spans[0]).toMatchObject({ label: 'private_person', start: 3, end: 13 });
     expect(spans[0]?.score).toBeGreaterThan(0.99);
@@ -141,15 +106,7 @@ describe('decodeGlinerLogits', () => {
       { start: 1, width: 1, cls: 0, logit: 1 },
     ]);
     const minScore = (label: string) => (label === 'private_phone' ? 0.9 : 0.5);
-    const spans = decodeGlinerLogits(
-      logits,
-      TEXT_LEN,
-      MAX_WIDTH,
-      NUM_CLASSES,
-      WORDS,
-      LABELS,
-      minScore,
-    );
+    const spans = decode(logits, minScore);
     expect(spans).toHaveLength(1);
     expect(spans[0]).toMatchObject({ label: 'private_person', start: 3, end: 13 });
   });
@@ -160,15 +117,7 @@ describe('decodeGlinerLogits', () => {
       { start: 1, width: 0, cls: 0, logit: 5 }, // John
       { start: 4, width: 0, cls: 1, logit: 5 }, // a@b.com
     ]);
-    const spans = decodeGlinerLogits(
-      logits,
-      TEXT_LEN,
-      MAX_WIDTH,
-      NUM_CLASSES,
-      WORDS,
-      LABELS,
-      cut(0.5),
-    );
+    const spans = decode(logits);
     expect(spans).toHaveLength(2);
     expect(spans.map((s) => s.label).sort()).toEqual(['private_email', 'private_person']);
   });
@@ -178,33 +127,19 @@ describe('decodeGlinerLogits', () => {
     // with `score >= threshold`, so a span exactly at the boundary
     // survives.
     const logits = buildLogits([{ start: 1, width: 0, cls: 0, logit: 0 }]);
-    expect(
-      decodeGlinerLogits(logits, TEXT_LEN, MAX_WIDTH, NUM_CLASSES, WORDS, LABELS, cut(0.5)),
-    ).toHaveLength(1);
+    expect(decode(logits)).toHaveLength(1);
     // logit = 1 → sigmoid ≈ 0.731 ≥ 0.7 threshold.
     const logits2 = buildLogits([{ start: 1, width: 0, cls: 0, logit: 1 }]);
-    expect(
-      decodeGlinerLogits(logits2, TEXT_LEN, MAX_WIDTH, NUM_CLASSES, WORDS, LABELS, cut(0.7)),
-    ).toHaveLength(1);
+    expect(decode(logits2, cut(0.7))).toHaveLength(1);
     // Score strictly below the threshold is dropped.
     const logits3 = buildLogits([{ start: 1, width: 0, cls: 0, logit: -1 }]);
-    expect(
-      decodeGlinerLogits(logits3, TEXT_LEN, MAX_WIDTH, NUM_CLASSES, WORDS, LABELS, cut(0.5)),
-    ).toEqual([]);
+    expect(decode(logits3)).toEqual([]);
   });
 
   it('skips spans whose end_word runs past textLength', () => {
     // start=4 (last word), width=2 → end = 6 ≥ textLength (5) → skip.
     const logits = buildLogits([{ start: 4, width: 2, cls: 0, logit: 10 }]);
-    const spans = decodeGlinerLogits(
-      logits,
-      TEXT_LEN,
-      MAX_WIDTH,
-      NUM_CLASSES,
-      WORDS,
-      LABELS,
-      cut(0.5),
-    );
+    const spans = decode(logits);
     expect(spans).toEqual([]);
   });
 
@@ -221,15 +156,7 @@ describe('decodeGlinerLogits', () => {
       { start: 0, width: 0, cls: 0, logit: 5 },
       { start: 2, width: 0, cls: 0, logit: 5 },
     ]);
-    const spans = decodeGlinerLogits(
-      logits,
-      TEXT_LEN,
-      MAX_WIDTH,
-      NUM_CLASSES,
-      WORDS,
-      LABELS,
-      cut(0.5),
-    );
+    const spans = decode(logits);
     expect(spans.map((s) => s.start)).toEqual([0, 8, 17]);
   });
 });

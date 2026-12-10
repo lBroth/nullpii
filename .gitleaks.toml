@@ -69,3 +69,9 @@ regexes = [
   '''dec8f0f8a2d78af7d7c5553cf7144abc9bf06774170d9ebca6b831db6e542790''',
   '''c12b7b3bab6cd638f70b203daf1438bf7fedbeab4728a1e155728af9a5a55687''',
 ]
+
+[[allowlists]]
+description = "The demo video's made-up session token (packages/atlassian-forge/demo/record.mjs): header {\"alg\":\"HS256\"}, payload {\"sub\":\"cust_48213\"}, a typed signature; no service issued it"
+regexes = [
+  '''eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiJjdXN0XzQ4MjEzIn0\.Q2xK9vR4tW7yZ1aB4cD6eF0gH2jK8mN5pS3uV''',
+]

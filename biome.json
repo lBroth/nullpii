@@ -13,6 +13,8 @@
       "tmp",
       "models",
       "packages/eval",
+      "packages/atlassian-forge/demo/.profile",
+      "packages/atlassian-forge/demo/recordings",
       "packages/claude-code-mod/.claude-plugin/types",
       "packages/claude-code-mod/tsconfig.json"
     ]

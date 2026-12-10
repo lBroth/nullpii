@@ -21,7 +21,7 @@ const WARMUP_TIMEOUT_MS = 120_000;
 /** On `*.example` (RFC 2606): reserved, yet the recognizer still sees it. */
 const EMAIL_A = 'john.smith@acme.example';
 const EMAIL_B = 'jane.doe@example.org';
-/** The address of #43's report, on a reserved domain. */
+/** The address of the `{{…}}` template report, on a reserved domain. */
 const EMAIL_C = 'alice@acme.example';
 /** Addresses on RFC 2606 reserved domains: the email recognizer drops them
  * as never-PII, so only the model's windows can mask them. */
@@ -35,7 +35,7 @@ const FILLER_REPEATS = Math.ceil(
   (FILLER_WINDOWS * DEFAULT_MAX_WORDS_PER_CHUNK) / FILLER.trim().split(/\s+/).length,
 );
 /** Keys and values of built-in tool results (WebFetch, Edit, Bash, Read)
- * that once came back masked and broke the tool's output schema (#92). */
+ * that once came back masked and broke the tool's output schema. */
 const TOOL_RESULT_WORDS = [
   'code',
   'OK',
@@ -150,7 +150,7 @@ describe.skipIf(SKIP)('real ONNX pipeline end-to-end', () => {
     TEST_TIMEOUT_MS,
   );
 
-  // #43: the escape sentinels that guard a user-written `{{` must never
+  // The escape sentinels that guard a user-written `{{` must never
   // reach the model. Without the strip in `normalize.ts` the model starts a
   // span on the sentinel, the user's `{{` is swallowed into the
   // placeholder and a stray `}}` is left in the text the LLM sees. The
@@ -173,8 +173,8 @@ describe.skipIf(SKIP)('real ONNX pipeline end-to-end', () => {
       const text = `Send the report to ${EMAIL_A}.`;
       np.updatePolicy({ disabledCategories: [...DEFAULT_DISABLED_CATEGORIES, 'private_email'] });
       try {
-        // Readable, not merely "no `private_email` span": before #94 the
-        // model filed this address under `private_person` (#92).
+        // Readable, not merely "no `private_email` span": the model once
+        // filed this address under `private_person`.
         const off = await np.sanitize(text);
         expect(off.sanitized).toBe(text);
       } finally {

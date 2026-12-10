@@ -23,8 +23,7 @@ export function registerConfig(program: Command): void {
     .action(showConfig);
 }
 
-/** Print `{ file, policy, restoreTools }` as JSON. An invalid file throws
- * `InvalidConfigError`, which the CLI reports with exit status 1. */
+/** Print `{ file, policy, restoreTools }` as JSON. */
 function showConfig(options: ConfigOptions): void {
   const file = configFilePath(options.config);
   const policy = file === null ? {} : loadConfigFile(file);

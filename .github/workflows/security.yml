@@ -121,5 +121,13 @@ jobs:
           # (MPL-2.0, the root CAs for HTTPS), tqdm (MPL-2.0 AND MIT) and
           # typing-extensions (PSF-2.0; the scan also finds the GPL text of
           # Python's licence history). MPL-2.0 is file-level copyleft: it
-          # binds changes to those files only.
-          allow-dependencies-licenses: pkg:pypi/numpy, pkg:pypi/torch, pkg:pypi/regex, pkg:pypi/pyahocorasick, pkg:pypi/pymorphy3-dicts-ru, pkg:pypi/certifi, pkg:pypi/tqdm, pkg:pypi/typing-extensions
+          # binds changes to those files only. The Jira app's model-build
+          # lock (requirements-shrink.txt, never shipped) gets tqdm and
+          # typing-extensions through huggingface-hub (via tokenizers) and onnx,
+          # and protobuf through onnx (BSD-3-Clause; the scan adds Google's
+          # protobuf notice as a LicenseRef).
+          # The Jira app needs Atlassian's @forge/* packages (Atlassian's own
+          # licence; they run only on Atlassian), and @forge/bridge pulls in
+          # argparse (Python-2.0, permissive) through markdown-it; neither
+          # markdown-it nor argparse is in the app's bundles.
+          allow-dependencies-licenses: pkg:npm/argparse, pkg:pypi/protobuf, pkg:npm/%40forge/api, pkg:npm/%40forge/auth, pkg:npm/%40forge/bridge, pkg:npm/%40forge/egress, pkg:npm/%40forge/events, pkg:npm/%40forge/i18n, pkg:npm/%40forge/kvs, pkg:npm/%40forge/manifest, pkg:npm/%40forge/react, pkg:npm/%40forge/resolver, pkg:npm/%40forge/util, pkg:pypi/numpy, pkg:pypi/torch, pkg:pypi/regex, pkg:pypi/pyahocorasick, pkg:pypi/pymorphy3-dicts-ru, pkg:pypi/certifi, pkg:pypi/tqdm, pkg:pypi/typing-extensions

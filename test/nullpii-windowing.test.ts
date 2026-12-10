@@ -12,22 +12,13 @@ const KEEP = 12;
 const BLOB = 'BLOB';
 const seenWords: string[] = [];
 
-vi.mock('../src/backend/backend.js', () => {
+vi.mock('../src/backend/backend.js', async () => {
+  const { emptyInference } = await import('./stub-model.js');
   class OrtBackend {
     // Like the real GLiNER ONNX, whose LSTM reshape fails on zero words.
-    async infer(inputs: { textLength: number }): Promise<{
-      logits: Float32Array;
-      textLength: number;
-      maxWidth: number;
-      numClasses: number;
-    }> {
+    async infer(inputs: { textLength: number }) {
       if (inputs.textLength === 0) throw new Error('Reshape: zero-word input');
-      return {
-        logits: new Float32Array(0),
-        textLength: 0,
-        maxWidth: 1,
-        numClasses: PROMPT_LABEL_COUNT,
-      };
+      return emptyInference(PROMPT_LABEL_COUNT);
     }
     async dispose(): Promise<void> {}
   }
@@ -38,6 +29,7 @@ vi.mock('../src/gliner-tokenizer.js', async () => {
   const actual = await vi.importActual<typeof import('../src/gliner-tokenizer.js')>(
     '../src/gliner-tokenizer.js',
   );
+  const { stubEncoding } = await import('./stub-model.js');
   class GlinerTokenizer {
     async encode(text: string) {
       const all = actual.splitWords(text);
@@ -47,15 +39,7 @@ vi.mock('../src/gliner-tokenizer.js', async () => {
       const blob = all.findIndex((w) => w.text.startsWith(BLOB));
       const words = (blob === -1 ? all : all.slice(0, blob)).slice(0, KEEP);
       for (const w of words) seenWords.push(w.text);
-      return {
-        inputIds: BigInt64Array.from([0n]),
-        attentionMask: BigInt64Array.from([1n]),
-        wordsMask: BigInt64Array.from([0n]),
-        numWords: words.length,
-        words,
-        seqLen: 1,
-        truncated: words.length < all.length,
-      };
+      return stubEncoding(words, words.length < all.length);
     }
   }
   return { ...actual, GlinerTokenizer };

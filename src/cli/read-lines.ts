@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** Lines of a text stream, split on '\n' only (a trailing '\r' is
- * dropped). `node:readline` also ends a line at U+2028 and U+2029, which
- * JSON leaves unescaped inside strings, and would cut an NDJSON row
- * holding one in two. */
+/** Split on `\n` only: `node:readline` also breaks at U+2028/U+2029, which JSON leaves unescaped,
+ * cutting an NDJSON row in two. */
 export async function* readLines(input: AsyncIterable<Buffer | string>): AsyncGenerator<string> {
   const decoder = new TextDecoder();
   let rest = '';

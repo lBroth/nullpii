@@ -15,24 +15,15 @@ import type { NullPiiConfig, PiiCategory, UrlAllowlistConfig } from './types/ind
 import { PII_LABELS } from './types/labels.js';
 import { urlPolicy } from './url-filter.js';
 
-/**
- * The masking policy one JSON file holds for every nullpii surface: the
- * library (`toEngineConfig`), the CLI (`--config`), and the gateway and
- * the Claude Code mod it serves. Every key is optional;
- * an unknown key is an error, so a typo never silently changes nothing.
- */
-/** What happens to one category: masked (`mask`), masked after the
- * Claude Code mod asks the user about a value in their own prompt
- * (`ask`; masked everywhere else), or left readable (`off`). */
+/** `ask`: the Claude Code mod asks the user about a value in their own prompt; masked elsewhere. */
 export type CategoryMode = 'mask' | 'ask' | 'off';
 
+/** The masking policy shared by the library, CLI, gateway and mod. Unknown keys are errors, so a
+ * typo never silently does nothing. */
 export interface NullPiiFileConfig {
-  /** As `NullPiiConfig.disabledCategories`. `categories` overrides it per
-   * category. */
+  /** As `NullPiiConfig.disabledCategories`. */
   readonly disabledCategories?: readonly PiiCategory[];
-  /** The mode of each category named (`CategoryMode`); a category left
-   * out keeps the mode `disabledCategories`, else the default, gives it
-   * (`categoryModes`). */
+  /** Per-category overrides of `disabledCategories`. */
   readonly categories?: Readonly<Partial<Record<PiiCategory, CategoryMode>>>;
   /** As `NullPiiConfig.categoryThresholds`, each in `[0, 1]`. */
   readonly categoryThresholds?: Readonly<Partial<Record<PiiCategory, number>>>;
@@ -40,8 +31,7 @@ export interface NullPiiFileConfig {
   readonly threshold?: number;
   /** As `NullPiiConfig.urlAllowlist`. */
   readonly urlAllowlist?: 'none' | UrlAllowlistConfig;
-  /** Tools whose arguments get real values back (gateway and mod).
-   * Default: `DEFAULT_RESTORE_TOOLS`, the tools that run on this machine. */
+  /** Tools whose arguments get real values back. Default: `DEFAULT_RESTORE_TOOLS`. */
   readonly restoreTools?: readonly string[];
 }
 
@@ -55,7 +45,6 @@ const KEYS: ReadonlySet<string> = new Set([
 ]);
 const URL_ALLOWLIST_KEYS: ReadonlySet<string> = new Set(['hosts', 'replaceDefaults']);
 const CATEGORIES: ReadonlySet<string> = new Set(PII_LABELS.filter((l) => l !== 'O'));
-/** A Claude Code or MCP tool name (`Bash`, `mcp__server__tool`). */
 const TOOL_NAME = /^[A-Za-z0-9_.:-]{1,128}$/;
 
 /** `$XDG_CONFIG_HOME/nullpii/config.json`, else `~/.config/nullpii/config.json`. */
@@ -64,11 +53,7 @@ export function defaultConfigPath(): string {
   return join(base, CONFIG_DIR_NAME, CONFIG_FILE_NAME);
 }
 
-/**
- * The config file every surface reads: `explicitPath` (a CLI flag), else
- * `NULLPII_CONFIG`, else {@link defaultConfigPath} if it exists, else
- * `null` (no config file).
- */
+/** `explicitPath`, else `NULLPII_CONFIG`, else the default path if it exists, else `null`. */
 export function configFilePath(explicitPath?: string): string | null {
   const chosen = explicitPath ?? readEnvVar(NULLPII_CONFIG);
   if (chosen !== undefined) return chosen;
@@ -76,23 +61,16 @@ export function configFilePath(explicitPath?: string): string | null {
   return isFile(fallback) ? fallback : null;
 }
 
-/**
- * The config every surface uses: the file {@link configFilePath} picks,
- * validated. An explicit or environment path that does not exist is an
- * error; a missing default file means no config (`null`).
- */
+/** The validated file {@link configFilePath} picks; only a missing default file gives `null`. */
 export function resolveConfigFile(explicitPath?: string): NullPiiFileConfig | null {
   const path = configFilePath(explicitPath);
   return path === null ? null : loadConfigFile(path);
 }
 
-/** Read and validate the config file at `path`. Throws
- * {@link InvalidConfigError} when it is missing, not a regular file,
- * larger than `MAX_CONFIG_FILE_BYTES`, not JSON, or invalid. */
+/** Read and validate the config file at `path`; throws {@link InvalidConfigError}. */
 export function loadConfigFile(path: string): NullPiiFileConfig {
-  // One descriptor for the checks and the read, so the file cannot be
-  // swapped between them. Non-blocking, so a FIFO is refused, not waited on
-  // (Windows has no O_NONBLOCK and no FIFOs).
+  // One descriptor for the checks and the read, so the file cannot be swapped between them.
+  // Non-blocking, so a FIFO is refused rather than waited on (Windows has neither).
   let fd: number;
   try {
     fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
@@ -106,8 +84,6 @@ export function loadConfigFile(path: string): NullPiiFileConfig {
   }
 }
 
-/** The text of the config file open as `fd`, if it is a regular file
- * within the size limit. */
 function readOpenConfig(fd: number, path: string): string {
   let size: number;
   try {
@@ -161,9 +137,7 @@ export function parseConfig(text: string, source: string): NullPiiFileConfig {
   return out;
 }
 
-/** The engine settings of a file config: every category whose mode is
- * `off` left readable (`categoryModes`), and the thresholds and URL
- * allowlist as given. */
+/** The engine settings of a file config: categories in mode `off` are left readable. */
 export function toEngineConfig(file: NullPiiFileConfig): NullPiiConfig {
   const {
     restoreTools: _restoreTools,
@@ -176,9 +150,7 @@ export function toEngineConfig(file: NullPiiFileConfig): NullPiiConfig {
   return { ...engine, disabledCategories: off };
 }
 
-/** The mode of every category under `file`: `off` for the categories in
- * its `disabledCategories` (else in `DEFAULT_DISABLED_CATEGORIES`),
- * `mask` for the others, then each `categories` entry. */
+/** The mode of every category: `categories`, else `off` if disabled, else `mask`. */
 export function categoryModes(
   file: NullPiiFileConfig,
 ): Readonly<Record<PiiCategory, CategoryMode>> {
@@ -246,7 +218,6 @@ function urlAllowlist(value: unknown, where: string): 'none' | UrlAllowlistConfi
     throw new InvalidConfigError(`${where}.replaceDefaults must be true or false`);
   }
   const config = value as UrlAllowlistConfig;
-  // Validates every host and release, with the engine's own messages.
   urlPolicy(config);
   return config;
 }
@@ -265,8 +236,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** Whether the default config file exists. Only a missing file means
- * "no config"; any other error (permissions, a directory) is raised. */
+/** Only a missing file means "no config"; any other error is raised. */
 function isFile(path: string): boolean {
   try {
     statSync(path);

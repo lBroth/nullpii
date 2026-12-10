@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_RECOGNIZERS, MAX_INPUT_CHARS } from '../src/defaults.js';
 import { runRecognizers } from '../src/recognizers.js';
+import { defaultRecognizer, pemMarker } from './helpers.js';
 
 /** Repeated units that made unbounded quantifiers backtrack: separator
  * runs after a context keyword, local-part characters before an `@`,
@@ -47,20 +48,29 @@ const BUDGET_MS = 250;
  * runner under coverage (250 ms was missed at 252 to 534 ms). */
 const MAX_INPUT_BUDGET_MS = 2_000;
 
+/** `unit` repeated to exactly `size` characters. */
+function fill(unit: string, size: number = MAX_INPUT_CHARS): string {
+  return unit.repeat(Math.ceil(size / unit.length)).slice(0, size);
+}
+
+function elapsedMs(run: () => void): number {
+  const t0 = performance.now();
+  run();
+  return performance.now() - t0;
+}
+
 function timeMatch(pattern: RegExp, text: string): number {
   const re = new RegExp(
     pattern.source,
     pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`,
   );
-  const t0 = performance.now();
-  text.match(re);
-  return performance.now() - t0;
+  return elapsedMs(() => text.match(re));
 }
 
 describe('recognizer patterns run in linear time', () => {
   for (const unit of ADVERSARIAL_UNITS) {
     it(`every default recognizer on ${SIZE} characters of ${JSON.stringify(unit)}`, () => {
-      const text = unit.repeat(Math.ceil(SIZE / unit.length)).slice(0, SIZE);
+      const text = fill(unit, SIZE);
       const slow = DEFAULT_RECOGNIZERS.map((r) => ({
         id: r.id,
         ms: timeMatch(r.pattern, text),
@@ -70,10 +80,9 @@ describe('recognizer patterns run in linear time', () => {
   }
 
   // At MAX_INPUT_CHARS, where a quadratic scan from each header takes
-  // seconds; 100k characters took only ~20 ms even then. Headers are
-  // built from parts so the source holds no PEM marker for the secret
-  // scanner to flag.
-  const begin = (label: string): string => `${'-'.repeat(5)}BEGIN ${label}${'-'.repeat(5)}`;
+  // seconds; 100k characters took only ~20 ms even then.
+  const begin = (label: string): string => pemMarker('BEGIN', label);
+  const pem = defaultRecognizer('core:pem-private-key');
   for (const header of [
     `${begin('RSA PRIVATE KEY')}\n`,
     `${begin('PRIVATE KEY')}\n`,
@@ -82,12 +91,8 @@ describe('recognizer patterns run in linear time', () => {
     `${begin('PGP PRIVATE KEY BLOCK')}\n`,
   ]) {
     it(`the PEM pattern on ${MAX_INPUT_CHARS} characters of ${JSON.stringify(header)}, no END line`, () => {
-      const text = header
-        .repeat(Math.ceil(MAX_INPUT_CHARS / header.length))
-        .slice(0, MAX_INPUT_CHARS);
-      const pem = DEFAULT_RECOGNIZERS.find((r) => r.id === 'core:pem-private-key');
-      expect(pem).toBeDefined();
-      if (pem) expect(timeMatch(pem.pattern, text)).toBeLessThan(MAX_INPUT_BUDGET_MS);
+      const text = fill(header);
+      expect(timeMatch(pem.pattern, text)).toBeLessThan(MAX_INPUT_BUDGET_MS);
     });
   }
 });
@@ -95,39 +100,35 @@ describe('recognizer patterns run in linear time', () => {
 // The partial-PEM recognizer walks lines from each marker in a function
 // (`pem-partial.ts`), so its time is the whole scan's, not the pattern's.
 describe('the partial PEM walk runs in linear time', () => {
-  const marker = (word: string, label: string): string =>
-    `${'-'.repeat(5)}${word} ${label}${'-'.repeat(5)}`;
   const line = 'Q1'.repeat(32);
   const partial = DEFAULT_RECOGNIZERS.filter((r) => r.id === 'core:pem-private-key-partial');
   for (const [name, unit] of [
-    ['headers', `${marker('BEGIN', 'PRIVATE KEY')}\n`],
-    ['headers and lines', `${marker('BEGIN', 'PRIVATE KEY')}\n${line}\n`],
-    ['headers, lines and short pieces', `${marker('BEGIN', 'PRIVATE KEY')}\n${line}\nQ1\n`],
-    ['short pieces, lines and trailers', `Q1\n${line}\n${marker('END', 'PRIVATE KEY')}\n`],
-    ['headers and spaced lines', `${marker('BEGIN', 'PRIVATE KEY')} ${line} `],
-    ['headers and escaped lines', `${marker('BEGIN', 'PRIVATE KEY')}\\n${line}`],
-    ['encryption headers', `${marker('BEGIN', 'RSA PRIVATE KEY')}\nProc-Type: 4,ENCRYPTED\n`],
-    ['lines and trailers', `${line}\n${marker('END', 'PRIVATE KEY')}\n`],
-    ['spaced lines and trailers', `${line} ${marker('END', 'PRIVATE KEY')} `],
-    ['escaped lines and trailers', `${line}\\n${marker('END', 'PRIVATE KEY')}`],
-    ['indented lines and trailers', `  ${line}\n  ${marker('END', 'PRIVATE KEY')}`],
+    ['headers', `${pemMarker('BEGIN', 'PRIVATE KEY')}\n`],
+    ['headers and lines', `${pemMarker('BEGIN', 'PRIVATE KEY')}\n${line}\n`],
+    ['headers, lines and short pieces', `${pemMarker('BEGIN', 'PRIVATE KEY')}\n${line}\nQ1\n`],
+    ['short pieces, lines and trailers', `Q1\n${line}\n${pemMarker('END', 'PRIVATE KEY')}\n`],
+    ['headers and spaced lines', `${pemMarker('BEGIN', 'PRIVATE KEY')} ${line} `],
+    ['headers and escaped lines', `${pemMarker('BEGIN', 'PRIVATE KEY')}\\n${line}`],
+    ['encryption headers', `${pemMarker('BEGIN', 'RSA PRIVATE KEY')}\nProc-Type: 4,ENCRYPTED\n`],
+    ['lines and trailers', `${line}\n${pemMarker('END', 'PRIVATE KEY')}\n`],
+    ['spaced lines and trailers', `${line} ${pemMarker('END', 'PRIVATE KEY')} `],
+    ['escaped lines and trailers', `${line}\\n${pemMarker('END', 'PRIVATE KEY')}`],
+    ['indented lines and trailers', `  ${line}\n  ${pemMarker('END', 'PRIVATE KEY')}`],
     ['lines', `${line}\n`],
     ['spaced lines', `${line} `],
   ] as const) {
     it(`on ${MAX_INPUT_CHARS} characters of repeated ${name}`, () => {
-      const text = unit.repeat(Math.ceil(MAX_INPUT_CHARS / unit.length)).slice(0, MAX_INPUT_CHARS);
       expect(partial).toHaveLength(1);
-      const t0 = performance.now();
-      runRecognizers(text, partial, []);
-      expect(performance.now() - t0).toBeLessThan(MAX_INPUT_BUDGET_MS);
+      const text = fill(unit);
+      const ms = elapsedMs(() => runRecognizers(text, partial, []));
+      expect(ms).toBeLessThan(MAX_INPUT_BUDGET_MS);
     });
   }
   it(`on one ${MAX_INPUT_CHARS}-character body between two markers`, () => {
     const body = `${line}\n`.repeat(Math.ceil(MAX_INPUT_CHARS / (line.length + 1)));
-    const text = `${marker('BEGIN', 'PRIVATE KEY')}\n${body}${marker('END', 'EC PRIVATE KEY')}`;
-    const t0 = performance.now();
-    expect(runRecognizers(text, partial, [])).toHaveLength(2);
-    expect(performance.now() - t0).toBeLessThan(MAX_INPUT_BUDGET_MS);
+    const text = `${pemMarker('BEGIN', 'PRIVATE KEY')}\n${body}${pemMarker('END', 'EC PRIVATE KEY')}`;
+    const ms = elapsedMs(() => expect(runRecognizers(text, partial, [])).toHaveLength(2));
+    expect(ms).toBeLessThan(MAX_INPUT_BUDGET_MS);
   });
 });
 
@@ -153,11 +154,10 @@ describe('the field recognizers run in linear time', () => {
     '--key Ab1Ab1Ab1Ab1Ab1Ab1A ',
   ]) {
     it(`on ${MAX_INPUT_CHARS} characters of ${JSON.stringify(unit.slice(0, 40))}`, () => {
-      const text = unit.repeat(Math.ceil(MAX_INPUT_CHARS / unit.length)).slice(0, MAX_INPUT_CHARS);
       expect(fields).toHaveLength(3);
-      const t0 = performance.now();
-      runRecognizers(text, fields, []);
-      expect(performance.now() - t0).toBeLessThan(MAX_INPUT_BUDGET_MS);
+      const text = fill(unit);
+      const ms = elapsedMs(() => runRecognizers(text, fields, []));
+      expect(ms).toBeLessThan(MAX_INPUT_BUDGET_MS);
     });
   }
 });
@@ -168,10 +168,11 @@ describe('the field recognizers run in linear time', () => {
 describe('all default recognizers on a text full of matches', () => {
   for (const unit of ['a::', '::1 ']) {
     it(`on ${MAX_INPUT_CHARS} characters of ${JSON.stringify(unit)}`, () => {
-      const text = unit.repeat(Math.ceil(MAX_INPUT_CHARS / unit.length)).slice(0, MAX_INPUT_CHARS);
-      const t0 = performance.now();
-      expect(() => runRecognizers(text, DEFAULT_RECOGNIZERS, [])).not.toThrow();
-      expect(performance.now() - t0).toBeLessThan(MAX_INPUT_BUDGET_MS);
+      const text = fill(unit);
+      const ms = elapsedMs(() =>
+        expect(() => runRecognizers(text, DEFAULT_RECOGNIZERS, [])).not.toThrow(),
+      );
+      expect(ms).toBeLessThan(MAX_INPUT_BUDGET_MS);
     });
   }
 });
@@ -185,11 +186,10 @@ describe('the literal-prefix fast path runs in linear time', () => {
   );
   for (const unit of ['eyJ ', 'eyJ', 'eyJaaaaaaaa.eyJ ']) {
     it(`on ${MAX_INPUT_CHARS} characters of ${JSON.stringify(unit)}`, () => {
-      const text = unit.repeat(Math.ceil(MAX_INPUT_CHARS / unit.length)).slice(0, MAX_INPUT_CHARS);
       expect(jwts).toHaveLength(2);
-      const t0 = performance.now();
-      runRecognizers(text, jwts, []);
-      expect(performance.now() - t0).toBeLessThan(MAX_INPUT_BUDGET_MS);
+      const text = fill(unit);
+      const ms = elapsedMs(() => runRecognizers(text, jwts, []));
+      expect(ms).toBeLessThan(MAX_INPUT_BUDGET_MS);
     });
   }
 });

@@ -1,15 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * Base class for every error thrown by `nullpii`.
- *
- * Consumers can write `if (err instanceof NullPiiError)` to distinguish
- * library errors from arbitrary `Error` instances. Each subclass exposes
- * a stable `code` so callers can branch without string-matching the
- * message (which is for humans and may change).
- */
+/** Base class of every nullpii error. */
 export class NullPiiError extends Error {
-  /** Stable machine-readable identifier for this error class. */
+  /** Stable, unlike the message. */
   readonly code: string = 'NULLPII_ERROR';
 
   constructor(message: string, options?: { cause?: unknown }) {
@@ -18,16 +11,16 @@ export class NullPiiError extends Error {
   }
 }
 
-/** Thrown when a required model file is not present on disk. */
+/** A required model file is not on disk. */
 export class ModelNotFoundError extends NullPiiError {
   override readonly code = 'NULLPII_MODEL_NOT_FOUND';
-  /** @param path absolute path that was checked */
+  /** @param path The absolute path checked. */
   constructor(path: string, options?: { cause?: unknown }) {
     super(`model artifact not found at: ${path}`, options);
   }
 }
 
-/** Thrown when an inference is attempted before `init()` resolved. */
+/** An inference before `init()` resolved. */
 export class ModelNotInitializedError extends NullPiiError {
   override readonly code = 'NULLPII_NOT_INITIALIZED';
   constructor(options?: { cause?: unknown }) {
@@ -35,18 +28,13 @@ export class ModelNotInitializedError extends NullPiiError {
   }
 }
 
-/** Thrown when input exceeds a configured size cap. One raise site today:
- * a model window over the tokenizer's subword cap (`MAX_SEQUENCE_LENGTH`,
- * unit = "tokens") with `strictLength: true`. `sanitize()` no longer
- * refuses a long text: it reads one over `MAX_INPUT_CHARS` in windows.
- *
- * `unit` defaults to "tokens" for backwards-compatible message shape. */
+/** A model window over the subword cap, with `strictLength: true`. */
 export class TextTooLongError extends NullPiiError {
   override readonly code = 'NULLPII_TEXT_TOO_LONG';
   /**
-   * @param observed actual length of the input
-   * @param limit configured cap
-   * @param unit label for the message — "tokens" or "bytes"
+   * @param observed The input's length, in `unit`.
+   * @param limit The configured cap, in `unit`.
+   * @param unit What the lengths count, for the message.
    */
   constructor(
     observed: number,
@@ -58,35 +46,32 @@ export class TextTooLongError extends NullPiiError {
   }
 }
 
-/** Thrown when `restore()` is called with an unknown or evicted session. */
+/** `restore()` with an unknown or evicted session. */
 export class SessionNotFoundError extends NullPiiError {
   override readonly code = 'NULLPII_SESSION_NOT_FOUND';
-  /** @param sessionId opaque session id from `SanitizeResult` */
   constructor(sessionId: string, options?: { cause?: unknown }) {
     super(`vault session not found: ${sessionId}`, options);
   }
 }
 
-/** Thrown when a user-provided path resolves outside its allowed sandbox. */
+/** A user-provided path that resolves outside its sandbox. */
 export class InvalidPathError extends NullPiiError {
   override readonly code = 'NULLPII_INVALID_PATH';
-  /** @param path the offending path, as provided */
   constructor(path: string, options?: { cause?: unknown }) {
     super(`unsafe or invalid path: ${path}`, options);
   }
 }
 
-/** Thrown when a configuration value is invalid: an unknown key, a value of
- * the wrong type, or a malformed host. */
+/** An unknown key, a value of the wrong type or a malformed host. */
 export class InvalidConfigError extends NullPiiError {
   override readonly code = 'NULLPII_INVALID_CONFIG';
-  /** @param message what is wrong and where */
+  /** @param message What is wrong and where. */
   constructor(message: string, options?: { cause?: unknown }) {
     super(`invalid nullpii config: ${message}`, options);
   }
 }
 
-/** Thrown when an engine is used after `dispose()`. */
+/** An engine used after `dispose()`. */
 export class EngineDisposedError extends NullPiiError {
   override readonly code = 'NULLPII_DISPOSED';
   constructor(options?: { cause?: unknown }) {
@@ -94,7 +79,7 @@ export class EngineDisposedError extends NullPiiError {
   }
 }
 
-/** Thrown when `onnxruntime-node` is required but not installed. */
+/** `onnxruntime-node` is needed but not installed. */
 export class OrtNotInstalledError extends NullPiiError {
   override readonly code = 'NULLPII_ORT_NOT_INSTALLED';
   constructor(options?: { cause?: unknown }) {
@@ -105,17 +90,13 @@ export class OrtNotInstalledError extends NullPiiError {
   }
 }
 
-/** Thrown when a placeholder in restored text was minted by a different
- * session than the one passed to `restore()`. Prevents silent
- * substitution with the wrong PII value across sessions.
- *
- * Only raised when the caller opts into `restore(text, sessionId, { strict: true })`.
- * Default (non-strict) mode surfaces foreign-prefix placeholders via
- * `RestoreResult.foreignPlaceholders` instead. */
+/** A placeholder from another session, in `strict` restore mode. */
 export class SessionMismatchError extends NullPiiError {
   override readonly code = 'NULLPII_SESSION_MISMATCH';
-  /** @param expected current session id prefix
-   *  @param found placeholder session id prefix that did not match */
+  /**
+   * @param expected The session prefix `restore()` was called with.
+   * @param found The prefix of the placeholder that did not match.
+   */
   constructor(expected: string, found: string, options?: { cause?: unknown }) {
     super(
       `placeholder session prefix mismatch — placeholder was minted by session ${found}, restore called with session ${expected}`,
@@ -124,13 +105,9 @@ export class SessionMismatchError extends NullPiiError {
   }
 }
 
-/** Thrown when a placeholder in restored text matches the current session
- * prefix but has no entry in the vault — typically the LLM hallucinated a
- * placeholder shape that was never minted. Only raised in `{ strict: true }`
- * mode; default mode surfaces these via `RestoreResult.unknownPlaceholders`. */
+/** A placeholder with this session's prefix but no vault entry, in `strict` restore mode. */
 export class UnknownPlaceholderError extends NullPiiError {
   override readonly code = 'NULLPII_UNKNOWN_PLACEHOLDER';
-  /** @param placeholder the offending placeholder string, verbatim */
   constructor(placeholder: string, options?: { cause?: unknown }) {
     super(`placeholder not found in vault — likely an LLM hallucination: ${placeholder}`, options);
   }

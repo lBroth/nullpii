@@ -5,6 +5,10 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- Dependencies: the open Dependabot alerts are fixed, none of them in what ships. `@cyclonedx/cyclonedx-npm` 7.0.1 (was 6.0.1) no longer pulls `libxmljs2` and its `node-gyp` chain, which took the vulnerable `cross-spawn` 7.0.6, `tar` 7.5.22, `glob` 10.5.0 and `minimatch` 9.0.9 out of the dev tree; the SBOM it writes is now CycloneDX 1.7. `license-checker`, unmaintained and the last user of `glob` 7, is dropped: `npm run license-check` is `scripts/check-runtime-licences.mjs`, which already walked the core's production tree from the lockfile with a stricter list. `madge`'s `minimatch` moves to 11.0.12 (`@typescript-eslint/typescript-estree` 8.75.0). The eval kit's pipeline locks take `filelock` 4.3.0 (was 4.2.2), nothing else moved, and the Presidio venv pins `datasets` 5.0.1 (was 4.8.5).
+
 ## [0.6.0] — 2026-12-06
 
 ### Added

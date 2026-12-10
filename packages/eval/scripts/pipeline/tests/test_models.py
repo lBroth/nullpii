@@ -2,6 +2,7 @@
 """The two models and what pins each: a measurement names the model it
 measured, a nano measurement only from a directory holding the pinned
 files, and each counts for the releases its rule says."""
+import dataclasses
 import hashlib
 import json
 
@@ -91,7 +92,8 @@ def test_a_tree_pinning_another_repository_is_refused(tmp_path):
 
 
 def test_no_nano_run_reads_as_none_and_a_full_run_is_refused(tmp_path, monkeypatch):
-    assert nano.load(tmp_path) is None
+    monkeypatch.setattr(models, "NANO", dataclasses.replace(models.NANO, published=tmp_path))
+    assert nano.load() is None
     (tmp_path / views.OUTPUTS_MARKER).write_text("{}")
     monkeypatch.setattr(views, "load", lambda source: views.Bench(None, views.RUN_NAMES, {"model": "lBroth/nullpii@a"}))
     with pytest.raises(views.ViewError, match="not a run of the pipeline that measured lBroth/nullpii-nano"):

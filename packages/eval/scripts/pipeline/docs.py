@@ -15,8 +15,8 @@ from collections.abc import Callable
 from pipeline import blocks_ab1 as ab1
 from pipeline import blocks_latency as lat
 from pipeline import blocks_r3 as r3
-from pipeline import latency, nano, views
-from pipeline.prose import pct
+from pipeline import compare, latency, nano, views
+from pipeline.prose import f3, pct
 
 Block = Callable[[views.Bench], str]
 
@@ -301,14 +301,81 @@ def card_limits(b: views.Bench) -> str:
             " (AB-1). Do not make it your only privacy control.\n" + CARD_LIMITS)
 
 
-# MODEL_CARD_NANO: the card's regions, from nullpii-nano's own run (`nano.py`)
+# nullpii-nano -------------------------------------------------------------------
+# Its own run (`nano.py`), which every render reads (`b.nano`) whatever
+# outputs it renders, next to the full model's rows.
+
+NANO_LINK = "[`lBroth/nullpii-nano`](https://huggingface.co/lBroth/nullpii-nano)"
+NANO_ROWS = (
+    "Agent traffic (AB-1 A): lets through / keeps readable",
+    "Agent traffic on CredData (B1) / GitHub issues (B2): lets through",
+    "Documents (R3), macro char-F2 over five held-out sets: agent default / every category masked",
+    "English documents (R3), macro char-F2: agent default / every category masked",
+    "PIIMB, average F2: agent default / every category masked",
+    "Mask and restore (AB-1): documents back exactly",
+)
+
+
+def _nano_column(b: views.Bench) -> list[str]:
+    """One value per row of NANO_ROWS, from a set of outputs."""
+    a, b1, b2 = (ab1.standing(b, k) for k in (ab1.A, ab1.B1, ab1.B2))
+    rt = b.file(compare.ROUNDTRIP_FILE)
+    return [
+        f"{pct(a.me['leak_rate'])} / {pct(a.me['keep_rate'])}",
+        f"{pct(b1.me['leak_rate'])} / {pct(b2.me['leak_rate'])}",
+        " / ".join(f3(row.f2) for row in b.r3_nullpii(views.R3_MAIN)),
+        " / ".join(f3(row.f2) for row in b.r3_nullpii(views.R3_EN)),
+        " / ".join(f3(report["avg_f2"]) for report in b.piimb().values()),
+        f"{rt['docs'] - rt['roundtrip_failures']:,} of {rt['docs']:,}",
+    ]
+
+
+def nano_table(b: views.Bench) -> str:
+    """The full model's and nullpii-nano's numbers side by side, or that
+    nullpii-nano was not measured."""
+    n = b.nano
+    if n is None:
+        return f"{NANO_LINK}: {nano.NOT_MEASURED}"
+    lines = [
+        f"{NANO_LINK}, measured on the same sets, on the CPU ({', '.join(n.measured.get('cpus', []))}), by a run"
+        " of the benchmark pipeline on a local machine:",
+        "",
+        f"| What | nullpii {b.version} | nullpii-nano, nullpii {n.version} |",
+        "|---|---|---|",
+    ]
+    lines += [f"| {what} | {full} | {small} |" for what, full, small in zip(NANO_ROWS, _nano_column(b), _nano_column(n))]
+    return "\n".join(lines)
+
+
+def method_nano(b: views.Bench) -> str:
+    n = b.nano
+    if n is None:
+        return nano_table(b)
+    return (nano_table(b) + f"\n\nThe run measured `{n.measured['model']}` (the SHA-256 of nano-model.json's pinned"
+            f" files, `models.py`) with nullpii {n.measured['nullpii']}; its outputs are in"
+            " [`published-bench/nano/`](https://github.com/lBroth/nullpii/blob/main/packages/eval/published-bench/nano).")
+
+
+def card_nano(b: views.Bench) -> str:
+    head = (f"{NANO_LINK} is a copy of this model with 4-bit weights and a 43,000-piece vocabulary, for hosts where"
+            " 1.2 GB is too much.")
+    n = b.nano
+    if n is None:
+        return f"{head} {nano.NOT_MEASURED}"
+    a, full = ab1.standing(n, ab1.A), ab1.standing(b, ab1.A)
+    small = {row.nullpii: row.f2 for row in n.r3_nullpii(views.R3_MAIN)}
+    large = {row.nullpii: row.f2 for row in b.r3_nullpii(views.R3_MAIN)}
+    return (f"{head} On coding-agent traffic it lets {pct(a.me['leak_rate'])} through (this model"
+            f" {pct(full.me['leak_rate'])}) and keeps {pct(a.me['keep_rate'])} readable ({pct(full.me['keep_rate'])});"
+            f" on documents, {r3.config_words(b.headline)}, its macro char-F2 is {f3(small[b.headline])}"
+            f" ({f3(large[b.headline])}).")
+
 
 def nano_card(block: Block) -> Block:
-    """`block` rendered from nullpii-nano's run, whatever outputs are
-    rendered; a bullet saying it was not measured while there is none."""
+    """`block` rendered from nullpii-nano's run, for its own card; a bullet
+    saying it was not measured while there is none."""
     def rendered(b: views.Bench) -> str:
-        measured = nano.load()
-        return f"- {nano.NOT_MEASURED}" if measured is None else block(measured)
+        return f"- {nano.NOT_MEASURED}" if b.nano is None else block(b.nano)
     return rendered
 
 
@@ -331,6 +398,7 @@ BLOCKS: dict = {
         "fig-latency": fig_latency,
         "latency-intro": readme_latency_intro,
         "latency": readme_latency,
+        "nano": nano_table,
         "doesnt-do": readme_doesnt_do,
     },
     METHOD: {
@@ -357,16 +425,26 @@ BLOCKS: dict = {
         "r3-sensitivity": r3.sensitivity,
         "piimb": method_piimb,
         "latency-method": method_latency,
+        "nano": method_nano,
         "limits": method_limits,
     },
     MODEL_CARD: {
         "card-ab1": card_ab1,
         "card-r3": card_r3,
         "card-limits": card_limits,
+        "card-nano": card_nano,
     },
     MODEL_CARD_NANO: {
         "card-ab1": nano_card(card_ab1),
         "card-r3": nano_card(card_r3),
         "card-limits": nano_card(card_limits),
     },
+}
+
+# The regions `render --model nano` writes: those that read nullpii-nano's run.
+NANO_REGIONS = {
+    README: ("nano",),
+    METHOD: ("nano",),
+    MODEL_CARD: ("card-nano",),
+    MODEL_CARD_NANO: tuple(BLOCKS[MODEL_CARD_NANO]),
 }

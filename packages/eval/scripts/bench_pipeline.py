@@ -67,8 +67,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -177,17 +179,34 @@ def _group_texts(work: Work, group: str, f: frozen.Frozen) -> Path:
     return work.texts(source)
 
 
-def _run_capture(group: str, dist: Path, texts_path: Path, part: Path, preset: str, resume: bool) -> None:
+def _run_capture(group: str, dist: Path, texts_path: Path, part: Path, preset: str, resume: bool,
+                 engine: capture.Engine) -> None:
     if group in parts.CHECKPOINT_GROUPS:
-        capture.checkpoints(dist, texts_path, part, preset, resume)
+        capture.checkpoints(dist, texts_path, part, preset, resume, engine)
     elif group == parts.PIIMB_GROUP:
-        capture.spans(dist, texts_path, part / parts.piimb_file(preset), preset, resume)
+        capture.spans(dist, texts_path, part / parts.piimb_file(preset), preset, resume, engine)
     else:
-        result = artifact.check_roundtrip(capture.roundtrip(dist, texts_path, preset))
+        result = artifact.check_roundtrip(capture.roundtrip(dist, texts_path, preset, engine))
         (part / parts.ROUNDTRIP_FILE).write_text(json.dumps(result) + "\n", encoding="utf-8")
 
 
-def _capture_part(work: Work, group: str, f: frozen.Frozen, args: argparse.Namespace) -> None:
+def _model(args: argparse.Namespace) -> models.Model:
+    return models.MODELS[args.model]
+
+
+def _measured(args: argparse.Namespace) -> dict[str, str]:
+    """What a capture with these arguments measures (`build.measured`):
+    the nano model's directory checked against its pins."""
+    try:
+        return build.measured(views.ROOT, _model(args), args.model_dir)
+    except models.ModelError as e:
+        raise SystemExit(f"{args.command}: {e}") from e
+
+
+def _capture_part(work: Work, group: str, f: frozen.Frozen, args: argparse.Namespace,
+                  full: Path | None = None) -> None:
+    """One part: shard `args.shard` of `group` in `args.preset`. `full` is
+    the group's texts when the caller wrote them already."""
     preset = args.preset or DEFAULT_PRESET
     if group == parts.ROUNDTRIP_GROUP and preset != ROUNDTRIP_PRESET:
         raise SystemExit(f"capture --group roundtrip runs in the {ROUNDTRIP_PRESET} preset only, not {preset}")
@@ -195,19 +214,20 @@ def _capture_part(work: Work, group: str, f: frozen.Frozen, args: argparse.Names
     part = work.part(group, preset, shard)
     part.mkdir(parents=True, exist_ok=True)
     (part / parts.PART_MARKER).unlink(missing_ok=True)
-    full = _group_texts(work, group, f)
+    full = full or _group_texts(work, group, f)
     suffix = f"-limit{args.limit}" if args.limit is not None else ""
     shard_texts = work.texts(f"{group}-{shard.label}{suffix}")
     rows, totals = parts.select(full, shard_texts, shard, args.limit)
     if args.limit is not None:
         work.limited.write_text(json.dumps({"limit": args.limit}) + "\n", encoding="utf-8")
     if rows:
-        _run_capture(group, args.dist, shard_texts, part, preset, args.resume)
+        _run_capture(group, args.dist, shard_texts, part, preset, args.resume,
+                     capture.Engine(args.model_dir, getattr(args, "threads", None)))
     elif group == parts.ROUNDTRIP_GROUP:
         (part / parts.ROUNDTRIP_FILE).write_text(json.dumps(
             {"docs": 0, "masked": 0, "roundtrip_failures": 0, "failing_idx": {}}) + "\n", encoding="utf-8")
     parts.check_output(part, group, preset, rows)
-    parts.write_marker(part, group, preset, shard, rows, totals, args.limit, build.measured(views.ROOT))
+    parts.write_marker(part, group, preset, shard, rows, totals, args.limit, _measured(args))
     print(f"{part.name}: {sum(rows.values())} of {sum(totals.values())} texts captured as {settings.tool_name(preset)}"
           + (f" (limited to {args.limit} per set: a dry run, never scored)" if args.limit is not None else ""))
 
@@ -220,8 +240,18 @@ def _capture_recognizers(work: Work, dist: Path, f: frozen.Frozen) -> None:
     artifact.check_recognizers(work.recognizers())
 
 
+def _refuse_model_env() -> None:
+    """The library loads NULLPII_MODEL_DIR's model when it is set, which
+    would measure another model than the one recorded."""
+    if os.environ.get(MODEL_DIR_ENV):
+        raise SystemExit(f"{MODEL_DIR_ENV} is set: unset it, the model a capture measures is --model's"
+                         " (the nano model's directory is --model-dir)")
+
+
 def cmd_capture(args: argparse.Namespace) -> None:
     work = Work(args.work)
+    _refuse_model_env()
+    _measured(args)
     if args.group == UNPRESET_GROUP and (args.preset, args.resume, args.shard, args.limit) != (None, False, None, None):
         raise SystemExit(f"capture --group {UNPRESET_GROUP} takes none of --preset, --resume, --shard, --limit")
     if args.limit is not None and args.limit < 1:
@@ -231,6 +261,103 @@ def cmd_capture(args: argparse.Namespace) -> None:
         _capture_recognizers(work, args.dist, f)
     else:
         _capture_part(work, args.group, f, args)
+
+
+# A local run: every part bench.yml's matrix captures, several at once ----------
+
+MODEL_DIR_ENV = "NULLPII_MODEL_DIR"
+
+
+@dataclass(frozen=True)
+class Task:
+    """One part of a run: a text group's shard in a preset, or the
+    recognizer pack (no preset, no shard)."""
+
+    group: str
+    preset: str | None = None
+    shard: Shard | None = None
+
+    @property
+    def name(self) -> str:
+        return UNPRESET_GROUP if self.shard is None else parts.part_name(self.group, self.preset, self.shard)
+
+
+def run_tasks() -> list[Task]:
+    """bench.yml's matrix: each capture `score` needs, cut into the CI's
+    shards, and the recognizer pack, which takes seconds, first."""
+    return [Task(UNPRESET_GROUP)] + [Task(g, p, Shard(k, parts.CI_SHARDS[g]))
+                                     for g, p in CAPTURES for k in range(1, parts.CI_SHARDS[g] + 1)]
+
+
+def _done(work: Work, task: Task) -> bool:
+    if task.shard is None:
+        return all((work.recognizers() / f"{key}.jsonl").is_file() for key in settings.AB1_GOLD)
+    return (work.part(task.group, task.preset, task.shard) / parts.PART_MARKER).is_file()
+
+
+def default_jobs() -> int:
+    """Half the logical CPUs: a worker each, two threads each."""
+    return max(1, (os.cpu_count() or 1) // 2)
+
+
+def threads_per_job(jobs: int) -> int:
+    """The logical CPUs shared out between the workers, so that they never
+    ask for more threads than there are CPUs."""
+    return max(1, (os.cpu_count() or 1) // jobs)
+
+
+def _task_args(args: argparse.Namespace, task: Task) -> argparse.Namespace:
+    return argparse.Namespace(**{**vars(args), "preset": task.preset, "shard": f"{task.shard.index}/{task.shard.count}"})
+
+
+def _run_task(work: Work, f: frozen.Frozen, args: argparse.Namespace, task: Task, full: dict[str, Path]) -> None:
+    if task.shard is None:
+        _capture_recognizers(work, args.dist, f)
+        print(f"{UNPRESET_GROUP}: captured", flush=True)
+    else:
+        _capture_part(work, task.group, f, _task_args(args, task), full[task.group])
+
+
+def _run_all(work: Work, f: frozen.Frozen, args: argparse.Namespace, tasks: list[Task]) -> list[str]:
+    """Run `tasks`, `args.jobs` at a time; returns the parts that failed,
+    each with why. A failed part never stops the others."""
+    full = {group: _group_texts(work, group, f) for group in sorted({t.group for t in tasks if t.shard is not None})}
+    failed = []
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        running = {pool.submit(_run_task, work, f, args, task, full): task for task in tasks}
+        for done in as_completed(running):
+            try:
+                done.result()
+            except Exception as e:  # noqa: BLE001 - every failure is reported, and the run fails
+                failed.append(f"{running[done].name}: {e}")
+                print(f"{running[done].name}: failed ({e})", flush=True)
+    return failed
+
+
+def cmd_run(args: argparse.Namespace) -> None:
+    """Every part bench.yml captures, `--jobs` at a time on this machine,
+    then `score`."""
+    work = Work(args.work)
+    _refuse_model_env()
+    if args.jobs < 1 or (args.threads is not None and args.threads < 1):
+        raise SystemExit("run: --jobs and --threads take 1 or more")
+    args.threads = args.threads or threads_per_job(args.jobs)
+    measured = _measured(args)
+    tasks = run_tasks()
+    if not args.resume and any(_done(work, t) or work.part(t.group, t.preset, t.shard).exists()
+                               for t in tasks if t.shard is not None):
+        raise SystemExit(f"run: {work.root} already holds parts: --resume to continue that run, or a new --work")
+    todo = [t for t in tasks if not (args.resume and _done(work, t))]
+    f = frozen.verify(args.frozen) if args.limit is None else frozen.verify(args.frozen, only=frozen.SETS)
+    print(f"run: {len(todo)} of {len(tasks)} parts to capture, {args.jobs} at a time, {args.threads} threads each;"
+          f" nullpii {measured['nullpii']} with {measured['model']} on {measured['cpu']}", flush=True)
+    failed = _run_all(work, f, args, todo)
+    if failed:
+        raise SystemExit("run: these parts failed (run again with --resume to capture them):\n  " + "\n  ".join(failed))
+    if args.limit is not None:
+        print(f"run: limited to {args.limit} texts per set, a dry run: not scored")
+        return
+    _score(work, f)
 
 
 def missing_captures(work: Work, assembled: parts.Assembled) -> list[str]:
@@ -243,7 +370,10 @@ def missing_captures(work: Work, assembled: parts.Assembled) -> list[str]:
 
 
 def cmd_score(args: argparse.Namespace) -> None:
-    work, f = Work(args.work), frozen.verify(args.frozen)
+    _score(Work(args.work), frozen.verify(args.frozen))
+
+
+def _score(work: Work, f: frozen.Frozen) -> None:
     if work.limited.is_file():
         raise SystemExit(f"score: {work.root} holds a limited capture (--limit, a dry run), which is never scored;"
                          " capture into a new work directory")
@@ -364,11 +494,12 @@ EXIT_RENDER_DIFFERS = 5
 
 
 def cmd_render(args: argparse.Namespace) -> int:
+    model = models.MODELS[args.model]
     try:
         if args.check:
-            diffs = render.check(args.run)
+            diffs = render.check(args.run, model=model)
         else:
-            diffs = render.render(args.run)
+            diffs = render.render(args.run, model=model)
     except (RenderError, ViewError, render.DocError) as e:  # LatencyError is a RenderError
         raise SystemExit(f"render: {e}") from e
     if args.check:
@@ -454,6 +585,29 @@ def _add_capture(sub: argparse._SubParsersAction) -> None:
                    help="keep the rows an interrupted capture of this part wrote and do the rest")
     s.add_argument("--limit", type=int,
                    help="dry runs only: the first N texts of each set; `score` refuses the work directory")
+    _add_model(s)
+
+
+def _add_model(s: argparse.ArgumentParser) -> None:
+    s.add_argument("--model", choices=tuple(models.MODELS), default=models.FULL.key,
+                   help="full: the model the library pins and fetches; nano: nullpii-nano, from --model-dir")
+    s.add_argument("--model-dir", type=_path,
+                   help="nano only: the directory of the nano model, checked against nano-model.json")
+
+
+def _add_run(sub: argparse._SubParsersAction) -> None:
+    s = sub.add_parser("run")
+    s.add_argument("--frozen", type=_path, required=True)
+    s.add_argument("--work", type=_path, required=True)
+    s.add_argument("--dist", type=_path, required=True, help="the built nullpii (its dist/)")
+    _add_model(s)
+    s.add_argument("--jobs", type=int, default=default_jobs(),
+                   help=f"parts captured at once (default: half the logical CPUs, {default_jobs()} here)")
+    s.add_argument("--threads", type=int,
+                   help="ONNX Runtime threads per part (default: the logical CPUs shared out between the jobs)")
+    s.add_argument("--resume", action="store_true",
+                   help="skip the finished parts and continue the interrupted ones where they stopped")
+    s.add_argument("--limit", type=int, help="dry runs only: the first N texts of each set; captured, never scored")
 
 
 def _add_compare(sub: argparse._SubParsersAction) -> None:
@@ -495,6 +649,7 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--frozen", type=_path, required=True)
     s.add_argument("--work", type=_path, required=True)
     _add_capture(sub)
+    _add_run(sub)
     s = sub.add_parser("score")
     s.add_argument("--frozen", type=_path, required=True)
     s.add_argument("--work", type=_path, required=True)
@@ -509,6 +664,8 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--run", type=_path, required=True,
                    help="a run's out, a reference (its REFERENCE.json) or published-bench itself")
     s.add_argument("--check", action="store_true", help="write nothing; exit 5 listing what differs")
+    s.add_argument("--model", choices=tuple(models.MODELS), default=models.FULL.key,
+                   help="nano: lay a nano run out in published-bench/nano/ and render only the nano regions")
     _add_propose(sub)
     s = sub.add_parser("measured-differs")
     s.add_argument("--run", type=_path, required=True, help="a run's out (its MEASURED.json)")
@@ -524,15 +681,29 @@ def parser() -> argparse.ArgumentParser:
 
 
 COMMANDS = {
-    "fetch": cmd_fetch, "reproduce": cmd_reproduce, "capture": cmd_capture,
+    "fetch": cmd_fetch, "reproduce": cmd_reproduce, "capture": cmd_capture, "run": cmd_run,
     "score": cmd_score, "reference": cmd_reference, "compare": cmd_compare, "render": cmd_render,
     "propose": cmd_propose, "measured-differs": cmd_measured_differs, "model-card": cmd_model_card,
     "latency-run": cmd_latency_run,
 }
 
 
+# The frozen inputs hold real secrets, and a work directory the texts:
+# neither may be where git could pick it up.
+PRIVATE_PATHS = ("frozen", "work")
+
+
+def _refuse_private_paths_in_the_tree(args: argparse.Namespace) -> None:
+    for name in PRIVATE_PATHS:
+        path = getattr(args, name, None)
+        if path is not None and _inside(path, views.ROOT):
+            raise SystemExit(f"{args.command}: --{name} {path} is inside the repository ({views.ROOT}): the frozen"
+                             " inputs and the texts must stay out of git; give a directory outside it")
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
+    _refuse_private_paths_in_the_tree(args)
     return COMMANDS[args.command](args) or 0
 
 

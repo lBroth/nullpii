@@ -452,7 +452,7 @@ def bench_reference(root: Path, out: Path) -> Path:
 ])
 def test_compare_refuses_arguments_that_do_not_go_together(tmp_path, args, said):
     with pytest.raises(SystemExit, match=said):
-        bench_pipeline.main(["compare", "--new", str(tmp_path), *args])
+        bench_pipeline.main(["compare", "--new", str(tmp_path), *(str(tmp_path / a) if a == "F" else a for a in args)])
 
 
 def test_compare_needs_a_reference_or_published_bench(tmp_path):

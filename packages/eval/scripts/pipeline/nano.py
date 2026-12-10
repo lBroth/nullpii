@@ -21,11 +21,12 @@ def is_nano(measured: dict) -> bool:
 
 
 def load(path: Path | None = None) -> views.Bench | None:
-    """The run `published-bench/nano/` (or `path`) holds, or None when it
-    holds none; anything but a run of the pipeline that measured
-    nullpii-nano is an error."""
+    """The run `published-bench/nano/` holds, None when it holds none, or
+    the run in `path` (a run's out, or a copy of `published-bench/nano/`).
+    Anything but a run of the pipeline that measured nullpii-nano is an
+    error."""
     source = path or models.NANO.published
-    if not (source / views.OUTPUTS_MARKER).is_file():
+    if path is None and not (source / views.OUTPUTS_MARKER).is_file():
         return None
     b = views.load(source)
     if b.names != views.RUN_NAMES or not is_nano(b.measured):

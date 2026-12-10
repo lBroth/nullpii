@@ -633,6 +633,14 @@ The clinical notes are the only medical text, and the only Greek, in the gated s
 - PIIMB shaped one design decision. An earlier result, on which nullpii missed every category it did not mask then, is why the five extended categories exist. They were masked by default until 0.5; the 0.5 default for coding agents leaves them readable. PIIMB has not been used to tune anything.
 <!-- piimb:end -->
 
+## nullpii-nano
+
+nullpii-nano is the smaller model the Jira app ships: nullpii 0.5's weights quantised to 4 bits, with a vocabulary cut from 250,000 pieces to 43,000 (`packages/atlassian-forge/scripts/shrink_model.py`; `nano-model.json` pins its inputs and its files). It is measured with the same pipeline, sets, presets and scorers as the full model, on the CPU, but by hand on a local machine rather than by the benchmark workflow, and on minor releases only: `bench_pipeline.py run --model nano` captures the same parts as the workflow's capture jobs, several at once, and `render --model nano` writes its outputs to `published-bench/nano/` and the rows below. A capture loads it from a directory whose files must be the pinned ones, and records the model as the SHA-256 of those pins.
+
+<!-- nano:begin -->
+[`lBroth/nullpii-nano`](https://huggingface.co/lBroth/nullpii-nano): nullpii-nano has not been measured by the benchmark pipeline yet.
+<!-- nano:end -->
+
 ## Latency
 
 Latency is timed by hand on a quiet machine, never by the benchmark workflow. Every tool runs on the same texts of coding-agent material (code, logs, prose and tool output) at 2,000, 30,000 and 100,000 characters, after a warm-up, each at its default setting. `scripts/ab/harness.mjs` builds the texts from files of this repository at a fixed commit, recorded with each timing (`dump-corpus` writes them, and `scripts/ab/competitor_latency.py` times the other tools on them). On GPU every tool runs the full plan, in rounds, and the table shows the median of the rounds' medians. On CPU the full plan takes hours for a single tool, so every tool runs the short plan, a subset of the full plan's texts, and the table shows their median. The README's tables and chart, the rows in [Results at a glance](#results-at-a-glance) and the paragraphs below are rendered from [`published-bench/latency/latency.json`](https://github.com/lBroth/nullpii/blob/main/packages/eval/published-bench/latency/latency.json), which no run of the workflow changes; a new timing is added by hand (`bench_pipeline.py latency-run` turns a harness file into the run it keeps) and needs the owner's `bench-accept-manual`.

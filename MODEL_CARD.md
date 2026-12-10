@@ -112,6 +112,12 @@ No benchmark set nullpii reports on was used for training, and neither were data
 | `gliner_config.json` | 2,219 bytes | `dec8f0f8a2d78af7d7c5553cf7144abc9bf06774170d9ebca6b831db6e542790` |
 | `tokenizer_config.json` | 2,928 bytes | `c12b7b3bab6cd638f70b203daf1438bf7fedbeab4728a1e155728af9a5a55687` |
 
+## A smaller copy
+
+<!-- card-nano:begin -->
+[`lBroth/nullpii-nano`](https://huggingface.co/lBroth/nullpii-nano) is a copy of this model with 4-bit weights and a 43,000-piece vocabulary, for hosts where 1.2 GB is too much. nullpii-nano has not been measured by the benchmark pipeline yet.
+<!-- card-nano:end -->
+
 ## Licence and attribution
 
 Apache-2.0. If you redistribute the weights, keep the licence, the `NOTICE` file, and the attributions to NVIDIA (Nemotron-PII, CC-BY-4.0) and to the Allen Institute for AI and Common Crawl (C4, ODC-BY).

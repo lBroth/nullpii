@@ -1080,6 +1080,18 @@ describe('the settings', () => {
     await expect(callPanel('getState')).rejects.toThrow('stored settings are not valid');
   });
 
+  it('let a Jira admin save over a stored settings record they cannot read', async () => {
+    jira.kv.set(SETTINGS_KEY, { enabled: true, kinds: 'all' });
+    jira.jiraAdmin = true;
+    expect(await callSettings('getSettings')).toMatchObject({
+      settings: DEFAULT_SETTINGS,
+      invalid: true,
+    });
+    await callSettings('saveSettings', { ...DEFAULT_SETTINGS, enabled: true });
+    expect(await callSettings('getSettings')).toMatchObject({ invalid: false });
+    expect(await callPanel('getState')).not.toHaveProperty('status', 'off');
+  });
+
   it('refuse "Scan again" without reading the issue or taking the lock', async () => {
     configure({ enabled: false });
     jira.readStatus = 500;

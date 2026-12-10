@@ -32,6 +32,7 @@ import {
   type Settings,
   parseSettings,
   readSettings,
+  readSettingsToEdit,
   scansProject,
   writeSettings,
 } from './settings.js';
@@ -497,9 +498,9 @@ async function reveal(context: IssueContext): Promise<RevealResult> {
     console.info(`originals of ${issueKey}: refused, not ${who}`);
     return { allowed: false, seenBy };
   }
-  // The panel's context names the issue; reading it would load its text for nothing.
-  const id = context.extension?.issue?.id ?? (await readIssue(issueKey)).id;
-  const records = await readOriginals(String(id));
+  // The panel's context names the issue; without it, the id alone is read, never the text.
+  const id = context.extension?.issue?.id ?? (await readIssueRefIfAny(issueKey))?.id;
+  const records = id === undefined ? [] : await readOriginals(String(id));
   console.info(`originals of ${issueKey}: shown, ${records.length} redactions`);
   return { allowed: true, records: records.map(originalsText).reverse() };
 }
@@ -512,7 +513,8 @@ resolver.define('rescan', async ({ context }) => {
   // The panel hides the button where the app does not scan; a direct call there reads nothing either.
   const projectId = issueContext.extension?.project?.id;
   if (!scansProject(await readSettings(), String(projectId ?? ''))) return { queued: false };
-  const id = issueContext.extension?.issue?.id ?? (await readIssue(issueKey)).id;
+  const id = issueContext.extension?.issue?.id ?? (await readIssueRefIfAny(issueKey))?.id;
+  if (id === undefined) return { queued: false };
   await Promise.all([clearFailure(id), clearAttempts(id)]);
   await queueOnce(issueKey, id);
   return { queued: true };
@@ -530,6 +532,8 @@ export interface SettingsOption {
 /** What the settings page shows: the settings and the choices they are made from. */
 export interface SettingsPageData {
   readonly settings: Settings;
+  /** The stored record could not be read: `settings` are the defaults, and saving replaces it. */
+  readonly invalid: boolean;
   readonly kinds: readonly SettingsOption[];
   readonly projects: readonly SettingsOption[];
 }
@@ -546,9 +550,13 @@ async function assertJiraAdmin(): Promise<void> {
 
 async function settingsPageData(): Promise<SettingsPageData> {
   await assertJiraAdmin();
-  const [settings, projects] = await Promise.all([readSettings(), listProjects()]);
+  const [{ settings, invalid }, projects] = await Promise.all([
+    readSettingsToEdit(),
+    listProjects(),
+  ]);
   return {
     settings,
+    invalid,
     kinds: Object.entries(KIND_NAMES).map(([kind, name]) => ({
       label: `${name} [${labelName(kind)}]`,
       value: kind,

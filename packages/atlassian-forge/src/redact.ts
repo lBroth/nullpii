@@ -28,6 +28,7 @@ import {
   readIssueIfAny,
 } from './jira.js';
 import { type OriginalsRecord, readOriginals, withRecord } from './originals.js';
+import { readSettings, scansProject } from './settings.js';
 import { forgetIssue, isIssueDeleted, saveOriginals } from './store.js';
 
 type FieldMap<T> = { -readonly [F in ScannedField]: T };
@@ -189,11 +190,19 @@ async function writeOnce(
 ): Promise<EditResult> {
   // Jira has no conditional edit: reading late narrows the window for overwriting a user's edit.
   // A move to another project during the scan stops it too: that project's settings were not checked.
-  const fresh = await readIssue(issueKey);
-  if (!sameContent(fresh, issue) || fresh.projectId !== issue.projectId) {
+  // Settings saved during the scan stop it too: an admin's save is not followed by an edit.
+  const [fresh, settings] = await Promise.all([readIssue(issueKey), readSettings()]);
+  const stop =
+    fresh.projectId !== issue.projectId
+      ? 'the issue moved during the scan'
+      : !sameContent(fresh, issue)
+        ? 'the issue changed during the scan'
+        : !scansProject(settings, fresh.projectId)
+          ? 'the settings no longer scan it'
+          : null;
+  if (stop !== null) {
     await saveOriginals(issue.id, previous);
-    const what = fresh.projectId === issue.projectId ? 'changed' : 'moved';
-    console.info(`not redacted ${issueKey}: the issue ${what} during the scan`);
+    console.info(`not redacted ${issueKey}: ${stop}`);
     return { status: 0, issue: null };
   }
   const result = await writeRedaction(issueKey, plan.edit, text);

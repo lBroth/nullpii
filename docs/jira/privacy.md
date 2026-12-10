@@ -26,7 +26,7 @@ This policy covers the Jira app **nullpii for Jira**, provided by Simone Bellano
 | Scan records: counts, positions, a hash of the text, time | To show findings and skip text already scanned | Forge storage, and the `nullpii-findings` issue property |
 | Issue and project ids | To delete originals when Jira deletes the issue | Forge storage |
 | Settings: on or off, the chosen project ids, the kinds of data, who can see originals | To scan what your Jira admin chose | Forge storage |
-| The user's Jira permissions | To decide who can see originals | Checked with Jira, not kept |
+| The user's Jira permissions | To decide who can see originals, and who can open and change the settings | Checked with Jira, not kept |
 
 The app does not read comments or attachments. It does not keep user names, emails or account ids.
 

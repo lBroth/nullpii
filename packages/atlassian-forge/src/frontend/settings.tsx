@@ -155,6 +155,11 @@ function App() {
   return (
     <Stack space="space.300">
       <Intro />
+      {data.invalid && (
+        <SectionMessage appearance="warning" title="The saved settings could not be read">
+          <Text>Scanning is stopped. Check the settings below and save them to start again.</Text>
+        </SectionMessage>
+      )}
       <SettingsForm data={data} />
     </Stack>
   );

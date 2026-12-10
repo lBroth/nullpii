@@ -67,12 +67,17 @@ function SettingsForm({ data }: { data: SettingsPageData }) {
   const save = () => {
     setSaving(true);
     invoke<SaveResult>('saveSettings', { ...draft })
-      .then((r) => setResult(bodyOf(r)))
+      .then((r) => {
+        const body = bodyOf(r);
+        setResult(body);
+        if ('settings' in body) setReplaced(true);
+      })
       .catch((e: unknown) => setResult({ error: message(e) }))
       .finally(() => setSaving(false));
   };
-  // A save replaces an unreadable record: the warning goes with it.
-  const unreadable = data.invalid && !(result !== null && 'settings' in result);
+  // A save replaces an unreadable record: the warning goes with it, for good.
+  const [replaced, setReplaced] = useState(false);
+  const unreadable = data.invalid && !replaced;
   return (
     <Stack space="space.300">
       {unreadable && (

@@ -136,24 +136,25 @@ async function giveUp(
   hash: string,
   attempts: number,
 ): Promise<void> {
-  // No failure is kept for a deleted issue, or one the settings no longer scan; when that cannot be
-  // checked, the failure (a reason and a hash, never text) is kept so the panel can show it.
-  if (await isIssueDeleted(issueId).catch(() => false)) {
-    await forgetIssue(issueId);
-    console.info(`scan of ${issueKey} dropped: Jira deleted the issue`);
-    return;
-  }
+  // No failure is kept for an issue the settings no longer scan; when that cannot be checked, the
+  // failure (a reason and a hash, never text) is kept so the panel can show it.
   if (!(await stillScanned(issueKey).catch(() => true))) {
     await skipScan(issueKey, issueId);
     return;
   }
   await writeFailure(issueId, reason, hash);
   await clearQueued(issueId);
+  // A deletion before or during the write above may have cleared already: nothing is left behind.
+  if (await isIssueDeleted(issueId).catch(() => false)) {
+    await forgetIssue(issueId);
+    console.info(`scan of ${issueKey} dropped: Jira deleted the issue`);
+    return;
+  }
   console.info(`scan of ${issueKey} given up after ${attempts} attempts: ${reason}`);
 }
 
 /** Whether the issue is still in a project the settings scan, and in `projectId` when given; a
- * deleted one is left to the deletion check that follows. */
+ * deleted one counts as scanned, for the caller's deletion check after its writes. */
 async function stillScanned(issueKey: string, projectId?: string): Promise<boolean> {
   const [settings, ref] = await Promise.all([readSettings(), readIssueRefIfAny(issueKey)]);
   if (ref === null) return true;

@@ -8,7 +8,8 @@ import { FINDINGS_PROPERTY, type IssueFindings, type ScannedField } from './find
 /** The scanned fields of an issue as plain text. */
 export type IssueText = Readonly<Record<ScannedField, string>>;
 
-const NOT_FOUND = 404;
+/** Jira's answer for an issue that is deleted, or hidden by a security level. */
+export const NOT_FOUND = 404;
 
 /** A failed Jira call: the status only, since the body may echo the issue's text. */
 export class JiraError extends Error {

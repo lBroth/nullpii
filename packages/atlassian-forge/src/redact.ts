@@ -22,18 +22,17 @@ import {
   type IssueEdit,
   type IssueText,
   JiraError,
+  NOT_FOUND,
   editIssue,
   issueText,
   readIssue,
   readIssueIfAny,
-  readIssueRefIfAny,
   statusOf,
 } from './jira.js';
 import { type OriginalsRecord, readOriginals, withRecord } from './originals.js';
-import { readSettings, sameKinds, scansProject } from './settings.js';
+import { readScope } from './scope.js';
+import { sameKinds } from './settings.js';
 import { forgetIssue, isIssueDeleted, saveOriginals } from './store.js';
-
-const NOT_FOUND = 404;
 
 type FieldMap<T> = { -readonly [F in ScannedField]: T };
 
@@ -204,12 +203,12 @@ async function writeOnce(
   // Jira has no conditional edit: reading late narrows the window for overwriting a user's edit.
   // The project and the settings come first, so the text is read only where the app still scans:
   // a move during the scan, or an admin's save, is never followed by an edit.
-  const [settings, ref] = await Promise.all([readSettings(), readIssueRefIfAny(issueKey)]);
+  const { settings, ref, scanned } = await readScope(issueKey);
   if (ref === null) throw new JiraError(`GET issue ${issueKey}`, NOT_FOUND);
   const notScanned =
     ref.projectId !== issue.projectId
       ? 'the issue moved during the scan'
-      : !scansProject(settings, ref.projectId)
+      : !scanned
         ? 'the settings no longer scan it'
         : null;
   if (notScanned !== null) {
@@ -244,9 +243,8 @@ async function settleAfterError(
 ): Promise<void> {
   try {
     // The project first: an issue that moved, or is no longer scanned, keeps its record, unread.
-    const [settings, ref] = await Promise.all([readSettings(), readIssueRefIfAny(issueKey)]);
-    const scanned = ref !== null && ref.projectId === issue.projectId;
-    if (ref !== null && !(scanned && scansProject(settings, ref.projectId))) return;
+    const { ref, scanned } = await readScope(issueKey);
+    if (ref !== null && !(ref.projectId === issue.projectId && scanned)) return;
     const now = ref === null ? null : await readIssueIfAny(issueKey);
     if (now === null && (await isIssueDeleted(issue.id))) {
       await forgetIssue(issue.id);

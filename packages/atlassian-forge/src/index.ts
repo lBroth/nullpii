@@ -15,6 +15,7 @@ import {
 } from './findings.js';
 import {
   JiraError,
+  NOT_FOUND,
   issueText,
   listProjects,
   readIssue,
@@ -26,6 +27,7 @@ import {
 import { type OriginalsText, originalsText, readOriginals } from './originals.js';
 import { type QueueBody, queueScan } from './queue.js';
 import { type Found, KINDS_CHANGED, NOT_SCANNED, findingsAfter, redactIssue } from './redact.js';
+import { readScope } from './scope.js';
 import {
   KIND_NAMES,
   type Kind,
@@ -74,7 +76,6 @@ const BUSY_DELAY_SECONDS = 60;
 const MAX_ATTEMPTS = 3;
 /** 400 and 403 never change on retry; a 401 may be a token that expired mid-run. */
 const PERMANENT_STATUSES: ReadonlySet<number> = new Set([400, 403]);
-const NOT_FOUND = 404;
 const PROJECT_FIELD = 'project';
 
 /** Notes the issue's project, then queues a scan when the issue is created or its summary or
@@ -150,39 +151,40 @@ async function giveUp(
   await writeFailure(issueId, reason, hash);
   await clearQueued(issueId);
   // A deletion before or during the write above may have cleared already: nothing is left behind.
-  const deleted = await isIssueDeleted(issueId).catch((err: unknown) => {
+  const deleted = await forgetIfDeleted(issueKey, issueId).catch((err: unknown) => {
     console.info(`scan of ${issueKey}: deletion check after giving up failed${statusOf(err)}`);
     return false;
   });
-  if (deleted) {
-    await forgetIssue(issueId);
-    console.info(`scan of ${issueKey} dropped: Jira deleted the issue`);
-    return;
-  }
+  if (deleted) return;
   console.info(`scan of ${issueKey} given up after ${attempts} attempts: ${reason}`);
 }
 
 /** Whether the issue is still in a project the settings scan, and in `projectId` when given; a
- * deleted one counts as scanned, for the caller's deletion check after its writes. */
+ * deleted or hidden one counts as scanned, for the caller's deletion check after its writes. */
 async function stillScanned(issueKey: string, projectId?: string): Promise<boolean> {
-  const [settings, ref] = await Promise.all([readSettings(), readIssueRefIfAny(issueKey)]);
+  const { ref, scanned } = await readScope(issueKey);
   if (ref === null) return true;
-  return (
-    (projectId === undefined || ref.projectId === projectId) &&
-    scansProject(settings, ref.projectId)
-  );
+  return (projectId === undefined || ref.projectId === projectId) && scanned;
+}
+
+/** Forgets the issue if Jira's delete event marked it: a 404 alone may be a security level. */
+async function forgetIfDeleted(issueKey: string, issueId: string): Promise<boolean> {
+  if (!(await isIssueDeleted(issueId))) return false;
+  await forgetIssue(issueId);
+  console.info(`scan of ${issueKey} dropped: Jira deleted the issue`);
+  return true;
 }
 
 /** After a scan stopped because the issue moved or the settings changed while it ran: queues the
  * issue again where its current project is scanned (a move fires no scan of its own), else drops
  * the scan. */
 async function afterStop(issueKey: string, issueId: string): Promise<void> {
-  const [settings, ref] = await Promise.all([readSettings(), readIssueRefIfAny(issueKey)]);
+  const { ref, scanned } = await readScope(issueKey);
   if (ref === null) {
     await dropNotFound(issueKey, issueId);
     return;
   }
-  if (!scansProject(settings, ref.projectId)) {
+  if (!scanned) {
     await skipScan(issueKey, issueId);
     return;
   }
@@ -247,16 +249,16 @@ async function scanLocked(
   const found = await scanFields(text, kinds);
   // The model may run for minutes: an admin may have changed the settings, or a user moved the
   // issue, meanwhile. Checked before the originals are saved.
-  const [now, moved] = await Promise.all([readSettings(), readIssueRefIfAny(issueKey)]);
-  if (moved === null) {
+  const current = await readScope(issueKey);
+  if (current.ref === null) {
     await dropNotFound(issueKey, issueId);
     return;
   }
-  if (moved.projectId !== issue.projectId || !scansProject(now, moved.projectId)) {
+  if (current.ref.projectId !== issue.projectId || !current.scanned) {
     await afterStop(issueKey, issueId);
     return;
   }
-  if (!sameKinds(now.kinds, kinds)) {
+  if (!sameKinds(current.settings.kinds, kinds)) {
     await requeueForKinds(issueKey, issueId);
     return;
   }
@@ -285,11 +287,7 @@ async function scanLocked(
   await mirrorFindings(issueKey, state);
   await Promise.all([clearQueued(issueId), clearFailure(issueId), clearAttempts(issueId)]);
   // A deletion during the scan may have cleared before the writes above.
-  if (await isIssueDeleted(issueId)) {
-    await forgetIssue(issueId);
-    console.info(`scan of ${issueKey} dropped: Jira deleted the issue`);
-    return;
-  }
+  if (await forgetIfDeleted(issueKey, issueId)) return;
   const chars = SCANNED_FIELDS.reduce((n, f) => n + text[f].length, 0);
   const total = SCANNED_FIELDS.reduce((n, f) => n + found[f].length, 0);
   const rssMb = Math.round(process.memoryUsage().rss / 2 ** 20);
@@ -338,11 +336,7 @@ async function afterFailure(
 
 /** Forgets the issue only if Jira said it deleted it: a security level also answers 404. */
 async function dropNotFound(issueKey: string, issueId: string | undefined): Promise<void> {
-  if (issueId !== undefined && (await isIssueDeleted(issueId))) {
-    await forgetIssue(issueId);
-    console.info(`scan of ${issueKey} dropped: Jira deleted the issue`);
-    return;
-  }
+  if (issueId !== undefined && (await forgetIfDeleted(issueKey, issueId))) return;
   console.info(`scan of ${issueKey} dropped: not found (${NOT_FOUND})`);
 }
 

@@ -26,10 +26,13 @@ import {
   issueText,
   readIssue,
   readIssueIfAny,
+  readIssueRefIfAny,
 } from './jira.js';
 import { type OriginalsRecord, readOriginals, withRecord } from './originals.js';
-import { readSettings, scansProject } from './settings.js';
+import { readSettings, sameKinds, scansProject } from './settings.js';
 import { forgetIssue, isIssueDeleted, saveOriginals } from './store.js';
+
+const NOT_FOUND = 404;
 
 type FieldMap<T> = { -readonly [F in ScannedField]: T };
 
@@ -146,6 +149,9 @@ async function planWithRecords(
   return { plan: summaryOnly, records: fallback };
 }
 
+/** {@link redactIssue}'s answer when an admin changed the kinds during the scan: nothing edited. */
+export const KINDS_CHANGED = 'kinds-changed';
+
 /** Saves the originals, then redacts the issue; `null` if nothing was replaced. The caller holds
  * the issue's lock: this is a read-modify-write of the originals. */
 export async function redactIssue(
@@ -153,7 +159,8 @@ export async function redactIssue(
   issue: Issue,
   text: IssueText,
   found: Found,
-): Promise<Redacted | null> {
+  kinds: readonly string[],
+): Promise<Redacted | typeof KINDS_CHANGED | null> {
   const started = Date.now();
   const at = new Date().toISOString();
   const previous = await readOriginals(issue.id);
@@ -164,13 +171,14 @@ export async function redactIssue(
     console.info(`not redacted ${issueKey}: Jira deleted the issue`);
     return null;
   }
-  let result: EditResult;
+  let result: EditResult | typeof KINDS_CHANGED;
   try {
-    result = await writeOnce(issueKey, issue, text, plan, previous);
+    result = await writeOnce(issueKey, issue, text, plan, previous, kinds);
   } catch (err) {
     await settleAfterError(issueKey, issue, previous);
     throw err;
   }
+  if (result === KINDS_CHANGED) return KINDS_CHANGED;
   if (result.issue === null) return null;
   const placed = SCANNED_FIELDS.map((f) => {
     const n = Object.values(plan.counts[f] ?? {}).reduce((a, b) => a + b, 0);
@@ -187,21 +195,26 @@ async function writeOnce(
   text: IssueText,
   plan: RedactionPlan,
   previous: readonly OriginalsRecord[],
-): Promise<EditResult> {
+  kinds: readonly string[],
+): Promise<EditResult | typeof KINDS_CHANGED> {
   // Jira has no conditional edit: reading late narrows the window for overwriting a user's edit.
-  // A move to another project during the scan stops it too: that project's settings were not checked.
-  // Settings saved during the scan stop it too: an admin's save is not followed by an edit.
-  const [fresh, settings] = await Promise.all([readIssue(issueKey), readSettings()]);
+  // The project and the settings come first, so the text is read only where the app still scans:
+  // a move during the scan, or an admin's save, is never followed by an edit.
+  const [settings, ref] = await Promise.all([readSettings(), readIssueRefIfAny(issueKey)]);
+  if (ref === null) throw new JiraError(`GET issue ${issueKey}`, NOT_FOUND);
   const stop =
-    fresh.projectId !== issue.projectId
+    ref.projectId !== issue.projectId
       ? 'the issue moved during the scan'
-      : !sameContent(fresh, issue)
-        ? 'the issue changed during the scan'
-        : !scansProject(settings, fresh.projectId)
-          ? 'the settings no longer scan it'
-          : null;
+      : !scansProject(settings, ref.projectId)
+        ? 'the settings no longer scan it'
+        : !sameKinds(settings.kinds, kinds)
+          ? KINDS_CHANGED
+          : !sameContent(await readIssue(issueKey), issue)
+            ? 'the issue changed during the scan'
+            : null;
   if (stop !== null) {
     await saveOriginals(issue.id, previous);
+    if (stop === KINDS_CHANGED) return KINDS_CHANGED;
     console.info(`not redacted ${issueKey}: ${stop}`);
     return { status: 0, issue: null };
   }
@@ -215,14 +228,19 @@ async function writeOnce(
 }
 
 /** After a throw mid-edit: forget a deleted issue, restore the list if unchanged; keep the record
- * if it changed or cannot be read (it may hold the app's edit). */
+ * if it changed, moved out of the scanned projects or cannot be read (it may hold the app's
+ * edit). */
 async function settleAfterError(
   issueKey: string,
   issue: Issue,
   previous: readonly OriginalsRecord[],
 ): Promise<void> {
   try {
-    const now = await readIssueIfAny(issueKey);
+    // The project first: an issue no longer where the app scans keeps its record, unread.
+    const [settings, ref] = await Promise.all([readSettings(), readIssueRefIfAny(issueKey)]);
+    const scanned = ref !== null && ref.projectId === issue.projectId;
+    if (ref !== null && !(scanned && scansProject(settings, ref.projectId))) return;
+    const now = ref === null ? null : await readIssueIfAny(issueKey);
     if (now === null && (await isIssueDeleted(issue.id))) {
       await forgetIssue(issue.id);
       console.info(

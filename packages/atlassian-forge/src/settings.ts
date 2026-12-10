@@ -58,12 +58,12 @@ const SETTINGS_FIELDS: readonly string[] = Object.keys(DEFAULT_SETTINGS);
 const PROJECT_ID = /^\d{1,18}$/;
 const INVALID = { error: 'Invalid settings.' } as const;
 
-/** The stored settings, or the defaults before an admin saved any. */
+/** The stored settings, or the defaults (scanning off) before an admin saved valid ones. */
 export async function readSettings(): Promise<Settings> {
   const { settings, invalid } = await readSettingsToEdit();
-  // A record saved by another version, or written by hand, must not reach the scans unchecked.
-  if (invalid)
-    throw new Error('stored settings are not valid: save them again on the settings page');
+  // A record saved by another version, or written by hand, never reaches the scans: until an admin
+  // saves valid settings, the app works as with scanning off.
+  if (invalid) console.warn('stored settings are not valid: scanning is off until they are saved');
   return settings;
 }
 
@@ -87,6 +87,10 @@ export async function writeSettings(settings: Settings): Promise<void> {
 }
 
 /** Whether the app scans and redacts the issues of `projectId`. */
+/** Whether two lists name the same kinds, in the settings' order. */
+export const sameKinds = (a: readonly string[] | undefined, b: readonly string[]) =>
+  a?.join() === b.join();
+
 export function scansProject(settings: Settings, projectId: string): boolean {
   return settings.enabled && (settings.allProjects || settings.projectIds.includes(projectId));
 }

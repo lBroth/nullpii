@@ -966,8 +966,10 @@ describe('the settings', () => {
     jira.duringScan = () => {
       jira.duringScan = null;
       jira.projectId = '20000';
+      jira.textReads = 0;
     };
     await scanWithId();
+    expect(jira.textReads).toBe(0);
     // The originals were written, then put back as they were: no edit, none kept.
     expect(jira.writes).not.toContain('edit');
     expect(records()).toBeUndefined();
@@ -984,6 +986,27 @@ describe('the settings', () => {
     expect(jira.writes).toEqual([]);
     expect(jira.pushed).toEqual([queued]);
     expect(logs).toContain('scan of SUP-1 dropped: kinds changed, queued again');
+  });
+
+  it('queue a scan again when the kinds changed just before the edit', async () => {
+    jira.afterSecret = () => configure({ kinds: ['secret'] });
+    await scanWithId();
+    expect(jira.writes).not.toContain('edit');
+    expect(records()).toBeUndefined();
+    expect(jira.pushed).toEqual([queued]);
+    expect(logs).toContain('scan of SUP-1 dropped: kinds changed, queued again');
+  });
+
+  it('stop, without reading the text again, a scan turned off just before the edit', async () => {
+    jira.afterSecret = () => {
+      configure({ enabled: false });
+      jira.textReads = 0;
+    };
+    await scanWithId();
+    expect(jira.writes).not.toContain('edit');
+    expect(records()).toBeUndefined();
+    expect(jira.textReads).toBe(0);
+    expect(logs).toContain('not redacted SUP-1: the settings no longer scan it');
   });
 
   it('count a record from before the settings as stale', async () => {
@@ -1075,9 +1098,12 @@ describe('the settings', () => {
     expect(jira.textReads).toBe(0);
   });
 
-  it('fail loud on a stored settings record they cannot read', async () => {
+  it('work as with scanning off while the stored settings record cannot be read', async () => {
     jira.kv.set(SETTINGS_KEY, { enabled: true, kinds: 'all' });
-    await expect(callPanel('getState')).rejects.toThrow('stored settings are not valid');
+    expect(await callPanel('getState')).toMatchObject({ status: 'off' });
+    await scanWithId();
+    expect(jira.writes).toEqual([]);
+    expect(logs).toContain('scan of SUP-1 skipped: the settings do not scan it');
   });
 
   it('let a Jira admin save over a stored settings record they cannot read', async () => {

@@ -24,7 +24,7 @@ import {
 } from './jira.js';
 import { type OriginalsText, originalsText, readOriginals } from './originals.js';
 import { type QueueBody, queueScan } from './queue.js';
-import { type Found, findingsAfter, redactIssue } from './redact.js';
+import { type Found, KINDS_CHANGED, findingsAfter, redactIssue } from './redact.js';
 import {
   KIND_NAMES,
   type Kind,
@@ -33,6 +33,7 @@ import {
   parseSettings,
   readSettings,
   readSettingsToEdit,
+  sameKinds,
   scansProject,
   writeSettings,
 } from './settings.js';
@@ -140,8 +141,12 @@ async function giveUp(
   console.info(`scan of ${issueKey} given up after ${attempts} attempts: ${reason}`);
 }
 
-const sameKinds = (a: readonly string[] | undefined, b: readonly string[]) =>
-  a?.join() === b.join();
+/** Drops a scan whose kinds an admin changed while it ran, and queues the issue again. */
+async function requeueForKinds(issueKey: string, issueId: string): Promise<void> {
+  await clearAttempts(issueId);
+  await queueScan(issueKey, issueId);
+  console.info(`scan of ${issueKey} dropped: kinds changed, queued again`);
+}
 
 /** Drops the scan of an issue in a project the settings do not scan. */
 async function skipScan(issueKey: string, issueId: string): Promise<void> {
@@ -197,12 +202,14 @@ async function scanLocked(
     return;
   }
   if (!sameKinds(now.kinds, kinds)) {
-    await clearAttempts(issueId);
-    await queueScan(issueKey, issueId);
-    console.info(`scan of ${issueKey} dropped: kinds changed, queued again`);
+    await requeueForKinds(issueKey, issueId);
     return;
   }
-  const redacted = await redactIssue(issueKey, issue, text, found);
+  const redacted = await redactIssue(issueKey, issue, text, found, kinds);
+  if (redacted === KINDS_CHANGED) {
+    await requeueForKinds(issueKey, issueId);
+    return;
+  }
   const v = __NULLPII_VERSION__;
   // Counts first: a retry after a later failure finds nothing left to redact and would lose them.
   if (redacted !== null) {

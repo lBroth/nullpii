@@ -155,9 +155,15 @@ async function scanLocked(
   started: number,
   progress: Progress,
 ): Promise<void> {
+  // Settings first, on the issue's current project: the text is read only where the app scans.
+  const settings = await readSettings();
+  const ref = await readIssueRefIfAny(issueKey);
+  if (ref === null || !scansProject(settings, ref.projectId)) {
+    await skipScan(issueKey, issueId);
+    return;
+  }
   // Read under the lock: no other scan of the issue edits it from here on.
   const issue = await readIssue(issueKey);
-  const settings = await readSettings();
   if (!scansProject(settings, issue.projectId)) {
     await skipScan(issueKey, issueId);
     return;
@@ -497,7 +503,7 @@ resolver.define('rescan', async ({ context }) => {
   // The panel hides the button where the app does not scan; a direct call there reads nothing either.
   const projectId = issueContext.extension?.project?.id;
   if (!scansProject(await readSettings(), String(projectId ?? ''))) return { queued: false };
-  const { id } = await readIssue(issueKey);
+  const id = issueContext.extension?.issue?.id ?? (await readIssue(issueKey)).id;
   await Promise.all([clearFailure(id), clearAttempts(id)]);
   await queueOnce(issueKey, id);
   return { queued: true };

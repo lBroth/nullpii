@@ -2,7 +2,7 @@
 // Forgets deleted issues. Only Jira's delete events count: a 404 alone may be an issue
 // security level hiding a live issue, whose originals must stay.
 
-import { JiraError, readIssueIfAny } from './jira.js';
+import { JiraError, readIssueRefIfAny } from './jira.js';
 import { type CheckRequest, type ProjectPageRequest, queueAll } from './queue.js';
 import {
   concludeCheck,
@@ -106,9 +106,10 @@ function busyWait(err: unknown): number | null {
 /** Checks one issue of a deleted project: forgotten if gone, re-noted if moved, else kept. */
 export async function runCheck(request: CheckRequest): Promise<void> {
   const { forgetIssueId: id, projectId } = request;
-  let issue: Awaited<ReturnType<typeof readIssueIfAny>>;
+  // Id and project only: the issue may be in a project the app does not scan.
+  let issue: Awaited<ReturnType<typeof readIssueRefIfAny>>;
   try {
-    issue = await readIssueIfAny(id);
+    issue = await readIssueRefIfAny(id);
   } catch (err) {
     const wait = busyWait(err);
     if (wait === null) throw err;

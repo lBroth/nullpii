@@ -1052,6 +1052,11 @@ describe('the settings', () => {
     expect(jira.textReads).toBe(0);
   });
 
+  it('fail loud on a stored settings record they cannot read', async () => {
+    jira.kv.set(SETTINGS_KEY, { enabled: true, kinds: 'all' });
+    await expect(callPanel('getState')).rejects.toThrow('stored settings are not valid');
+  });
+
   it('refuse "Scan again" without reading the issue or taking the lock', async () => {
     configure({ enabled: false });
     jira.readStatus = 500;
@@ -1518,6 +1523,14 @@ describe('a deleted project', () => {
     expect(Math.max(...jira.pushSizes)).toBeLessThanOrEqual(50);
     expect(delayedPages).toEqual(5);
     expect(jira.kv.get('nullpii-in:100001:9')).toBe('9');
+  });
+
+  it('checks an issue of a deleted project without reading its text', async () => {
+    await scan();
+    await deleteProject();
+    jira.textReads = 0;
+    await drain();
+    expect(jira.textReads).toBe(0);
   });
 
   it('checks again, later, an issue Jira has not purged yet', async () => {

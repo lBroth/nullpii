@@ -21,7 +21,7 @@ This policy covers the Jira app **nullpii for Jira**, provided by Simone Bellano
 
 | Data | Why | Where it is kept |
 |---|---|---|
-| Summary and description of issues in the projects you turn on, and of issues the Rovo action reads. Jira's events for other projects carry an issue's summary; the app ignores it and keeps only issue and project ids, to follow issues that move between projects. | To find and replace personal data and secrets | Only in memory, during the scan |
+| Summary and description of issues in the projects you turn on, and of issues the Rovo action reads. Jira's events for other projects carry the issue's summary and, for an edit, the changed text; the app ignores them and keeps only issue and project ids, to follow issues that move between projects. | To find and replace personal data and secrets | Only in memory, during the scan |
 | The text before each replacement ("originals") | So the admins you choose can see it | Encrypted Forge storage, hosted by Atlassian in your site's region |
 | Scan records: counts, positions, a hash of the text, time | To show findings and skip text already scanned | Forge storage, and the `nullpii-findings` issue property |
 | Issue and project ids | To delete originals when Jira deletes the issue | Forge storage |

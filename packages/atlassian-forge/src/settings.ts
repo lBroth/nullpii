@@ -60,7 +60,12 @@ const INVALID = { error: 'Invalid settings.' } as const;
 
 /** The stored settings, or the defaults before an admin saved any. */
 export async function readSettings(): Promise<Settings> {
-  return (await kvs.get<Settings>(SETTINGS_KEY)) ?? DEFAULT_SETTINGS;
+  const stored = await kvs.get<unknown>(SETTINGS_KEY);
+  if (stored === undefined || stored === null) return DEFAULT_SETTINGS;
+  // A record saved by an older version, or written by hand, must not reach the scans unchecked.
+  const parsed = parseSettings(stored);
+  if ('error' in parsed) throw new Error(`stored settings are not valid: ${parsed.error}`);
+  return parsed.settings;
 }
 
 /** Stores settings that {@link parseSettings} accepted. */

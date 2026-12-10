@@ -62,7 +62,8 @@ const SETTINGS_FIELDS: readonly string[] = Object.keys(DEFAULT_SETTINGS);
 const PROJECT_ID = /^\d{1,18}$/;
 const INVALID = { error: 'Invalid settings.' } as const;
 
-/** The stored settings, or the defaults (scanning off) before an admin saved valid ones. */
+/** The stored settings: the defaults before an admin saved any, and {@link UNREADABLE_SETTINGS}
+ * while the stored record fails the check. */
 export async function readSettings(): Promise<Settings> {
   const { settings, invalid } = await readSettingsToEdit();
   // A record saved by another version, or written by hand, never reaches the scans.

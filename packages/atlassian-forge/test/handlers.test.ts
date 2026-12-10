@@ -970,12 +970,24 @@ describe('the settings', () => {
     };
     await scanWithId();
     expect(jira.textReads).toBe(0);
+    expect(jira.writes).toEqual([]);
+    expect(jira.summary).toBe(ORIGINAL.summary);
+    expect(logs).toContain('scan of SUP-1 skipped: the settings do not scan it');
+  });
+
+  it('leave an issue moved out just before the edit unedited, with nothing written', async () => {
+    configure({ allProjects: false, projectIds: ['10000'] });
+    jira.afterSecret = () => {
+      jira.projectId = '20000';
+      jira.textReads = 0;
+    };
+    await scanWithId();
+    expect(jira.textReads).toBe(0);
     // The originals were written, then put back as they were: nothing else written.
     expect(jira.writes).toEqual(['secret', 'secret']);
     expect(records()).toBeUndefined();
     expect(jira.summary).toBe(ORIGINAL.summary);
     expect(logs).toContain('not redacted SUP-1: the issue moved during the scan');
-    expect(logs).toContain('scan of SUP-1 skipped: the settings do not scan it');
   });
 
   it('queue a scan again when the kinds changed while the model ran', async () => {
@@ -999,6 +1011,18 @@ describe('the settings', () => {
     };
     await scanWithId();
     expect(jira.writes).toEqual([]);
+    expect(logs).toContain('scan of SUP-1 skipped: the settings do not scan it');
+  });
+
+  it('write no findings for an issue moved out while a mention was scanned again', async () => {
+    configure({ allProjects: false, projectIds: ['10000'] });
+    withMention();
+    // After the edit, the model runs again on what the mention kept: the issue moves meanwhile.
+    jira.duringScan = () => {
+      if (jira.writes.includes('edit')) jira.projectId = '20000';
+    };
+    await scanWithId();
+    expect(jira.writes).toEqual(['secret', 'edit', 'state']);
     expect(logs).toContain('scan of SUP-1 skipped: the settings do not scan it');
   });
 

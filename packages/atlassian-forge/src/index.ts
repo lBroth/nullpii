@@ -202,9 +202,14 @@ async function scanLocked(
   await noteNewIssue(issue.projectId, issueId);
   const previous = await readState(issueId);
   const found = await scanFields(text, kinds);
-  // The model may run for minutes: an admin may have changed the settings meanwhile.
-  const now = await readSettings();
-  if (!scansProject(now, issue.projectId)) {
+  // The model may run for minutes: an admin may have changed the settings, or a user moved the
+  // issue, meanwhile. Checked before the originals are saved.
+  const [now, moved] = await Promise.all([readSettings(), readIssueRefIfAny(issueKey)]);
+  if (moved === null) {
+    await dropNotFound(issueKey, issueId);
+    return;
+  }
+  if (moved.projectId !== issue.projectId || !scansProject(now, moved.projectId)) {
     await skipScan(issueKey, issueId);
     return;
   }
@@ -229,6 +234,11 @@ async function scanLocked(
   }
   const rescan = (t: string) => findIn(t, kinds);
   const state = await findingsAfter(v, kinds, text, found, previous, redacted, rescan);
+  // The rescan above runs the model again: the issue may have left the scanned projects since.
+  if (!(await stillScanned(issueKey))) {
+    await skipScan(issueKey, issueId);
+    return;
+  }
   await writeState(issueId, state);
   await mirrorFindings(issueKey, state);
   await Promise.all([clearQueued(issueId), clearFailure(issueId), clearAttempts(issueId)]);
@@ -551,7 +561,8 @@ export interface SettingsOption {
 /** What the settings page shows: the settings and the choices they are made from. */
 export interface SettingsPageData {
   readonly settings: Settings;
-  /** The stored record could not be read: `settings` are the defaults, and saving replaces it. */
+  /** The stored record could not be read: `settings` are the safe stand-in the app runs with
+   * (scanning off, originals for Jira admins), and saving replaces the record. */
   readonly invalid: boolean;
   readonly kinds: readonly SettingsOption[];
   readonly projects: readonly SettingsOption[];

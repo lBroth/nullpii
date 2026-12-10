@@ -24,7 +24,7 @@ import {
 } from './jira.js';
 import { type OriginalsText, originalsText, readOriginals } from './originals.js';
 import { type QueueBody, queueScan } from './queue.js';
-import { type Found, KINDS_CHANGED, findingsAfter, redactIssue } from './redact.js';
+import { type Found, KINDS_CHANGED, NOT_SCANNED, findingsAfter, redactIssue } from './redact.js';
 import {
   KIND_NAMES,
   type Kind,
@@ -141,6 +141,13 @@ async function giveUp(
   console.info(`scan of ${issueKey} given up after ${attempts} attempts: ${reason}`);
 }
 
+/** Whether the issue is still in a project the settings scan; a deleted one is left to the
+ * deletion check that follows. */
+async function stillScanned(issueKey: string): Promise<boolean> {
+  const [settings, ref] = await Promise.all([readSettings(), readIssueRefIfAny(issueKey)]);
+  return ref === null || scansProject(settings, ref.projectId);
+}
+
 /** Drops a scan whose kinds an admin changed while it ran, and queues the issue again. */
 async function requeueForKinds(issueKey: string, issueId: string): Promise<void> {
   await clearAttempts(issueId);
@@ -208,6 +215,11 @@ async function scanLocked(
   const redacted = await redactIssue(issueKey, issue, text, found, kinds);
   if (redacted === KINDS_CHANGED) {
     await requeueForKinds(issueKey, issueId);
+    return;
+  }
+  // Nothing edited: the issue may have left the scanned projects since the check after the model.
+  if (redacted === NOT_SCANNED || (redacted === null && !(await stillScanned(issueKey)))) {
+    await skipScan(issueKey, issueId);
     return;
   }
   const v = __NULLPII_VERSION__;

@@ -970,11 +970,12 @@ describe('the settings', () => {
     };
     await scanWithId();
     expect(jira.textReads).toBe(0);
-    // The originals were written, then put back as they were: no edit, none kept.
-    expect(jira.writes).not.toContain('edit');
+    // The originals were written, then put back as they were: nothing else written.
+    expect(jira.writes).toEqual(['secret', 'secret']);
     expect(records()).toBeUndefined();
     expect(jira.summary).toBe(ORIGINAL.summary);
     expect(logs).toContain('not redacted SUP-1: the issue moved during the scan');
+    expect(logs).toContain('scan of SUP-1 skipped: the settings do not scan it');
   });
 
   it('queue a scan again when the kinds changed while the model ran', async () => {
@@ -986,6 +987,19 @@ describe('the settings', () => {
     expect(jira.writes).toEqual([]);
     expect(jira.pushed).toEqual([queued]);
     expect(logs).toContain('scan of SUP-1 dropped: kinds changed, queued again');
+  });
+
+  it('write nothing about an issue with nothing to redact that moved out during the scan', async () => {
+    configure({ allProjects: false, projectIds: ['10000'] });
+    jira.summary = 'Login fails';
+    jira.description = paragraph('The page does not load.');
+    jira.duringScan = () => {
+      jira.duringScan = null;
+      jira.projectId = '20000';
+    };
+    await scanWithId();
+    expect(jira.writes).toEqual([]);
+    expect(logs).toContain('scan of SUP-1 skipped: the settings do not scan it');
   });
 
   it('queue a scan again when the kinds changed just before the edit', async () => {
@@ -1003,7 +1017,7 @@ describe('the settings', () => {
       jira.textReads = 0;
     };
     await scanWithId();
-    expect(jira.writes).not.toContain('edit');
+    expect(jira.writes).toEqual(['secret', 'secret']);
     expect(records()).toBeUndefined();
     expect(jira.textReads).toBe(0);
     expect(logs).toContain('not redacted SUP-1: the settings no longer scan it');
@@ -1120,7 +1134,7 @@ describe('the settings', () => {
     jira.kv.set(SETTINGS_KEY, { enabled: true, kinds: 'all' });
     jira.jiraAdmin = true;
     expect(await callSettings('getSettings')).toMatchObject({
-      settings: DEFAULT_SETTINGS,
+      settings: { ...DEFAULT_SETTINGS, originals: 'jira-admins' },
       invalid: true,
     });
     await callSettings('saveSettings', { ...DEFAULT_SETTINGS, enabled: true });

@@ -157,7 +157,10 @@ function App() {
       <Intro />
       {data.invalid && (
         <SectionMessage appearance="warning" title="The saved settings could not be read">
-          <Text>Scanning is stopped. Check the settings below and save them to start again.</Text>
+          <Text>
+            Scanning is stopped and only Jira admins can see originals. Check the settings below and
+            save them to start again.
+          </Text>
         </SectionMessage>
       )}
       <SettingsForm data={data} />

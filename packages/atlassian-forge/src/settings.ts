@@ -53,6 +53,10 @@ export const DEFAULT_SETTINGS: Settings = {
   originals: 'project-admins',
 };
 
+/** In place of a stored record that fails the check: scanning off, and originals for Jira admins
+ * only, the narrowest choice an admin may have made. */
+const UNREADABLE_SETTINGS: Settings = { ...DEFAULT_SETTINGS, originals: 'jira-admins' };
+
 const SETTINGS_KEY = 'nullpii-settings';
 const SETTINGS_FIELDS: readonly string[] = Object.keys(DEFAULT_SETTINGS);
 const PROJECT_ID = /^\d{1,18}$/;
@@ -61,16 +65,13 @@ const INVALID = { error: 'Invalid settings.' } as const;
 /** The stored settings, or the defaults (scanning off) before an admin saved valid ones. */
 export async function readSettings(): Promise<Settings> {
   const { settings, invalid } = await readSettingsToEdit();
-  if (!invalid) return settings;
-  // A record saved by another version, or written by hand, never reaches the scans: until an admin
-  // saves valid settings, the app works as with scanning off and only Jira admins see originals,
-  // the narrowest choice an admin may have made.
-  console.warn('stored settings are not valid: scanning is off until they are saved');
-  return { ...settings, originals: 'jira-admins' };
+  // A record saved by another version, or written by hand, never reaches the scans.
+  if (invalid) console.warn('stored settings are not valid: scanning is off until they are saved');
+  return settings;
 }
 
-/** For the settings page: an invalid record shows as the defaults (scanning off), so that saving
- * replaces it. */
+/** An invalid record reads as {@link UNREADABLE_SETTINGS}: the settings page shows them, so that
+ * saving replaces the record. */
 export async function readSettingsToEdit(): Promise<{
   readonly settings: Settings;
   readonly invalid: boolean;
@@ -79,7 +80,7 @@ export async function readSettingsToEdit(): Promise<{
   if (stored === undefined || stored === null)
     return { settings: DEFAULT_SETTINGS, invalid: false };
   const parsed = parseSettings(stored);
-  if ('error' in parsed) return { settings: DEFAULT_SETTINGS, invalid: true };
+  if ('error' in parsed) return { settings: UNREADABLE_SETTINGS, invalid: true };
   return { settings: parsed.settings, invalid: false };
 }
 

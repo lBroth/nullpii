@@ -151,6 +151,9 @@ async function planWithRecords(
 
 /** {@link redactIssue}'s answer when an admin changed the kinds during the scan: nothing edited. */
 export const KINDS_CHANGED = 'kinds-changed';
+/** {@link redactIssue}'s answer when the issue left the projects the app scans during the scan
+ * (moved, or the settings changed): nothing edited, and nothing about it may be written. */
+export const NOT_SCANNED = 'not-scanned';
 
 /** Saves the originals, then redacts the issue; `null` if nothing was replaced. The caller holds
  * the issue's lock: this is a read-modify-write of the originals. */
@@ -160,7 +163,7 @@ export async function redactIssue(
   text: IssueText,
   found: Found,
   kinds: readonly string[],
-): Promise<Redacted | typeof KINDS_CHANGED | null> {
+): Promise<Redacted | typeof KINDS_CHANGED | typeof NOT_SCANNED | null> {
   const started = Date.now();
   const at = new Date().toISOString();
   const previous = await readOriginals(issue.id);
@@ -171,14 +174,14 @@ export async function redactIssue(
     console.info(`not redacted ${issueKey}: Jira deleted the issue`);
     return null;
   }
-  let result: EditResult | typeof KINDS_CHANGED;
+  let result: EditResult | typeof KINDS_CHANGED | typeof NOT_SCANNED;
   try {
     result = await writeOnce(issueKey, issue, text, plan, previous, kinds);
   } catch (err) {
     await settleAfterError(issueKey, issue, previous);
     throw err;
   }
-  if (result === KINDS_CHANGED) return KINDS_CHANGED;
+  if (result === KINDS_CHANGED || result === NOT_SCANNED) return result;
   if (result.issue === null) return null;
   const placed = SCANNED_FIELDS.map((f) => {
     const n = Object.values(plan.counts[f] ?? {}).reduce((a, b) => a + b, 0);
@@ -196,7 +199,7 @@ async function writeOnce(
   plan: RedactionPlan,
   previous: readonly OriginalsRecord[],
   kinds: readonly string[],
-): Promise<EditResult | typeof KINDS_CHANGED> {
+): Promise<EditResult | typeof KINDS_CHANGED | typeof NOT_SCANNED> {
   // Jira has no conditional edit: reading late narrows the window for overwriting a user's edit.
   // The project and the settings come first, so the text is read only where the app still scans:
   // a move during the scan, or an admin's save, is never followed by an edit.
@@ -216,7 +219,7 @@ async function writeOnce(
     await saveOriginals(issue.id, previous);
     if (stop === KINDS_CHANGED) return KINDS_CHANGED;
     console.info(`not redacted ${issueKey}: ${stop}`);
-    return { status: 0, issue: null };
+    return stop === 'the issue changed during the scan' ? { status: 0, issue: null } : NOT_SCANNED;
   }
   const result = await writeRedaction(issueKey, plan.edit, text);
   if (result.issue !== null && !unchanged(result.issue, plan.edit, text)) return result;

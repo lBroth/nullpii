@@ -78,6 +78,17 @@ export async function readIssueIfAny(issueKey: string): Promise<Issue | null> {
   return toIssue((await res.json()) as IssueJson);
 }
 
+/** The issue's id and project, without its text; `null` on 404 (deleted, or hidden). */
+export async function readIssueRefIfAny(
+  issueKey: string,
+): Promise<{ readonly id: string; readonly projectId: string } | null> {
+  const res = await asApp().requestJira(route`/rest/api/3/issue/${issueKey}?fields=project`);
+  if (res.status === NOT_FOUND) return null;
+  if (!res.ok) throw new JiraError(`GET issue ${issueKey}`, res.status, retryAfter(res));
+  const { id, fields } = (await res.json()) as IssueJson;
+  return { id, projectId: fields.project?.id ?? '' };
+}
+
 const NO_CONTENT = 204;
 
 /** The fields an edit sets. */

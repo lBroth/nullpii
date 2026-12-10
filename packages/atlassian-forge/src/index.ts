@@ -18,7 +18,7 @@ import {
   issueText,
   listProjects,
   readIssue,
-  readIssueIfAny,
+  readIssueRefIfAny,
   userHasPermission,
   writeFindings,
 } from './jira.js';
@@ -75,7 +75,7 @@ const NOT_FOUND = 404;
 const PROJECT_FIELD = 'project';
 
 /** Notes the issue's project, then queues a scan when the issue is created or its summary or
- * description changed. */
+ * description changed, in a project the settings scan. */
 export async function onIssueEvent(event: IssueEvent): Promise<void> {
   const issueKey = event.issue?.key;
   const issueId = event.issue?.id;
@@ -266,12 +266,17 @@ async function dropNotFound(issueKey: string, issueId: string | undefined): Prom
 
 async function runScan(issueKey: string, issueId: string | undefined, retries: number) {
   const started = Date.now();
-  const found = await readIssueIfAny(issueKey);
+  // Id and project only: no text is read from an issue the settings no longer scan.
+  const found = await readIssueRefIfAny(issueKey);
   if (found === null) {
     await dropNotFound(issueKey, issueId);
     return;
   }
   const { id } = found;
+  if (!scansProject(await readSettings(), found.projectId)) {
+    await skipScan(issueKey, id);
+    return;
+  }
   const token = await acquire(lockKey(id), LOCK_SECONDS);
   if (token === null) {
     console.info(`scan of ${issueKey} waits: another scan of it runs`);
@@ -477,8 +482,9 @@ async function reveal(context: IssueContext): Promise<RevealResult> {
     console.info(`originals of ${issueKey}: refused, not ${who}`);
     return { allowed: false, seenBy };
   }
-  const { id } = await readIssue(issueKey);
-  const records = await readOriginals(id);
+  // The panel's context names the issue; reading it would load its text for nothing.
+  const id = context.extension?.issue?.id ?? (await readIssue(issueKey)).id;
+  const records = await readOriginals(String(id));
   console.info(`originals of ${issueKey}: shown, ${records.length} redactions`);
   return { allowed: true, records: records.map(originalsText).reverse() };
 }

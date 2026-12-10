@@ -44,6 +44,8 @@ const { jira, fresh } = vi.hoisted(() => {
     editThrows: null as null | 'before' | 'after',
     propertyStatus: 200,
     readStatus: 200,
+    /** GETs that asked Jira for an issue's summary and description. */
+    textReads: 0,
     retryAfter: null as string | null,
     admin: false,
     jiraAdmin: false,
@@ -126,6 +128,7 @@ vi.mock('@forge/api', () => {
       }
       if (jira.gone) return json(404, {});
       if (init?.method !== 'PUT' && jira.readStatus !== 200) return json(jira.readStatus, {});
+      if (init?.method !== 'PUT' && path.includes('summary')) jira.textReads += 1;
       if (init?.method === 'PUT') {
         if (jira.editThrows === 'before') throw new Error('network');
         jira.writes.push('edit');
@@ -1031,6 +1034,22 @@ describe('the settings', () => {
     configure({ enabled: false });
     jira.readStatus = 500;
     expect(await callPanel('getState')).toMatchObject({ status: 'off' });
+  });
+
+  it('drop a queued scan without reading the text once the project is off', async () => {
+    configure({ enabled: false });
+    await scan();
+    expect(jira.textReads).toBe(0);
+    expect(jira.writes).toEqual([]);
+  });
+
+  it('show the originals without reading the issue text', async () => {
+    await scan();
+    configure({ enabled: false });
+    jira.admin = true;
+    jira.textReads = 0;
+    expect(await callPanel('reveal')).toMatchObject({ allowed: true });
+    expect(jira.textReads).toBe(0);
   });
 
   it('refuse "Scan again" without reading the issue or taking the lock', async () => {

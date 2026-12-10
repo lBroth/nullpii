@@ -66,6 +66,7 @@ The frozen inputs hold real secrets: no step prints a row.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -334,6 +335,38 @@ def _run_all(work: Work, f: frozen.Frozen, args: argparse.Namespace, tasks: list
     return failed
 
 
+RUN_STAMP = "RUN.json"
+
+
+def dist_identity(dist: Path) -> str:
+    """The SHA-256 of every file of a built nullpii (path and SHA-256 of
+    each, sorted): a rebuilt dist is another one."""
+    files = sorted(p for p in dist.rglob("*") if p.is_file())
+    if not files:
+        raise SystemExit(f"run: {dist} holds no file: give the built nullpii's dist/")
+    lines = "".join(f"{p.relative_to(dist).as_posix()}:{models.sha256(p)}\n" for p in files)
+    return hashlib.sha256(lines.encode("utf-8")).hexdigest()
+
+
+def _stamp(work: Work, args: argparse.Namespace, measured: dict[str, str]) -> None:
+    """`W/RUN.json` records what a run measures and with which dist; a
+    resumed run must measure the same, so that no part mixes builds."""
+    stamp = {"measured": measured, "dist": str(args.dist.resolve()), "dist_sha256": dist_identity(args.dist),
+             "limit": args.limit}
+    path = work.root / RUN_STAMP
+    if not args.resume:
+        work.root.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(stamp, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        return
+    if not path.is_file():
+        raise SystemExit(f"run: {work.root} has no {RUN_STAMP}, so what its parts measured is unknown: give a new --work")
+    before = json.loads(path.read_text(encoding="utf-8"))
+    differs = sorted(k for k in stamp if before.get(k) != stamp[k])
+    if differs:
+        raise SystemExit(f"run: --resume would mix runs: {', '.join(differs)} differ from what {path} records;"
+                         " resume with the same model, dist, machine and --limit, or give a new --work")
+
+
 def cmd_run(args: argparse.Namespace) -> None:
     """Every part bench.yml captures, `--jobs` at a time on this machine,
     then `score`."""
@@ -344,9 +377,10 @@ def cmd_run(args: argparse.Namespace) -> None:
     args.threads = args.threads or threads_per_job(args.jobs)
     measured = _measured(args)
     tasks = run_tasks()
-    if not args.resume and any(_done(work, t) or work.part(t.group, t.preset, t.shard).exists()
-                               for t in tasks if t.shard is not None):
+    if not args.resume and ((work.root / RUN_STAMP).exists() or work.recognizers().exists() or any(
+            work.part(t.group, t.preset, t.shard).exists() for t in tasks if t.shard is not None)):
         raise SystemExit(f"run: {work.root} already holds parts: --resume to continue that run, or a new --work")
+    _stamp(work, args, measured)
     todo = [t for t in tasks if not (args.resume and _done(work, t))]
     f = frozen.verify(args.frozen) if args.limit is None else frozen.verify(args.frozen, only=frozen.SETS)
     print(f"run: {len(todo)} of {len(tasks)} parts to capture, {args.jobs} at a time, {args.threads} threads each;"

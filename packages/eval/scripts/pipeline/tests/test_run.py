@@ -18,9 +18,18 @@ BENCH = views.ROOT / ".github" / "workflows" / "bench.yml"
 MATRIX_ROW = re.compile(r"- \{ group: ([a-z0-9]+), preset: '?([a-z]*)'?, shard: '?([0-9/]*)'? \}")
 
 
+def _dist(tmp_path, content="export {};\n"):
+    dist = tmp_path / "dist"
+    dist.mkdir(exist_ok=True)
+    (dist / "index.js").write_text(content)
+    return dist
+
+
 def _run(tmp_path, *args):
+    if not (tmp_path / "dist").exists():
+        _dist(tmp_path)
     return bench_pipeline.main(["run", "--frozen", str(tmp_path / "frozen"), "--work", str(tmp_path / "w"),
-                                "--dist", str(tmp_path), *args])
+                                "--dist", str(tmp_path / "dist"), *args])
 
 
 def _parts(tmp_path) -> set[str]:
@@ -68,6 +77,36 @@ def test_a_resumed_run_captures_only_what_is_not_finished(tmp_path, children):
     captured = {_value(c, "--checkpoints") for c in _model_children(children) if "--checkpoints" in c}
     assert captured == {str(tmp_path / "w" / "parts" / "r3-everything-3-of-8")}
     assert all("--resume" in c for c in _model_children(children))
+
+
+def test_a_run_records_what_it_measures_and_with_which_dist(tmp_path, children):
+    _run(tmp_path, "--jobs", "2", "--limit", "1")
+    stamp = json.loads((tmp_path / "w" / bench_pipeline.RUN_STAMP).read_text())
+    assert stamp["measured"]["model"] == models.FULL.pins(views.ROOT).identity and stamp["limit"] == 1
+    assert stamp["dist"] == str((tmp_path / "dist").resolve()) and len(stamp["dist_sha256"]) == 64
+
+
+@pytest.mark.parametrize("change, differs", [
+    (lambda tmp_path: _dist(tmp_path, "export const rebuilt = 1;\n"), "dist_sha256"),
+    (lambda tmp_path: None, "limit"),
+])
+def test_a_resumed_run_refuses_another_dist_or_limit(tmp_path, children, change, differs):
+    _run(tmp_path, "--jobs", "2", "--limit", "1")
+    change(tmp_path)
+    with pytest.raises(SystemExit, match=f"--resume would mix runs: {differs} differ"):
+        _run(tmp_path, "--jobs", "2", "--resume", *(["--limit", "1"] if differs != "limit" else []))
+
+
+def test_a_resumed_run_refuses_another_model(tmp_path, children, nano_dir):
+    _run(tmp_path, "--jobs", "2", "--limit", "1")
+    with pytest.raises(SystemExit, match="--resume would mix runs: measured differ"):
+        _run(tmp_path, "--jobs", "2", "--limit", "1", "--resume", "--model", "nano", "--model-dir", str(nano_dir[0]))
+
+
+def test_a_resumed_run_refuses_a_work_directory_with_no_record(tmp_path, children):
+    (tmp_path / "w" / "parts" / "r3-default-1-of-8").mkdir(parents=True)
+    with pytest.raises(SystemExit, match="has no RUN.json"):
+        _run(tmp_path, "--jobs", "2", "--resume")
 
 
 def test_a_failed_part_fails_the_run_after_the_others_and_is_not_scored(tmp_path, children, monkeypatch):

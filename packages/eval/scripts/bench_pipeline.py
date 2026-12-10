@@ -641,6 +641,18 @@ def cmd_plan(args: argparse.Namespace) -> None:
         print(f"{key}={'true' if due else 'false'}")
 
 
+def cmd_nano_covered(args: argparse.Namespace) -> None:
+    """Whether a due nano run is dispatched (`plan.nano_covered`), as a
+    `dispatch=true|false` line for $GITHUB_OUTPUT; the reason it is not
+    goes to stderr."""
+    prs = json.loads(args.prs.read_text(encoding="utf-8"))
+    runs = json.loads(args.runs.read_text(encoding="utf-8"))
+    reason = plan.nano_covered(views.ROOT, prs, runs)
+    if reason is not None:
+        print(f"nullpii-nano is due but not dispatched: {reason}", file=sys.stderr)
+    print(f"dispatch={'false' if reason else 'true'}")
+
+
 def cmd_model_card(args: argparse.Namespace) -> None:
     model = models.MODELS[args.model]
     try:
@@ -786,6 +798,9 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--model", choices=tuple(models.MODELS), default=models.FULL.key,
                    help="nano: against published-bench/nano/")
     sub.add_parser("plan")
+    s = sub.add_parser("nano-covered")
+    s.add_argument("--prs", type=_path, required=True, help="the open nano numbers PRs, as JSON (bench.yml's plan job)")
+    s.add_argument("--runs", type=_path, required=True, help="the queued or running nano runs, as JSON")
     s = sub.add_parser("model-card")
     s.add_argument("--tag", required=True, help="the release tag, vX.Y.Z")
     s.add_argument("--model", choices=tuple(models.MODELS), default=models.FULL.key)
@@ -799,6 +814,7 @@ def parser() -> argparse.ArgumentParser:
 
 COMMANDS = {
     "fetch": cmd_fetch, "reproduce": cmd_reproduce, "capture": cmd_capture, "run": cmd_run, "parity": cmd_parity, "plan": cmd_plan,
+    "nano-covered": cmd_nano_covered,
     "score": cmd_score, "reference": cmd_reference, "compare": cmd_compare, "render": cmd_render,
     "propose": cmd_propose, "measured-differs": cmd_measured_differs, "model-card": cmd_model_card,
     "latency-run": cmd_latency_run,

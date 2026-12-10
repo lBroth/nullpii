@@ -14,7 +14,10 @@ latest waiting run) loses nothing: the next run sees the same state.
 - nullpii-nano is due on updates only, never on a patch: when the build
   nano-model.json pins is not the one published-bench/nano/ measured, when
   package.json's major.minor is not the one it measured, or when it holds
-  no run yet."""
+  no run yet. Until its numbers PR merges that stays so, so a due nano run
+  is dispatched only when nothing already measures this build and minor:
+  no open nano numbers PR of it, and no queued or running nano run of a
+  commit that pins it (`nano_covered`)."""
 from __future__ import annotations
 
 import json
@@ -117,6 +120,36 @@ def nano_due(root: Path) -> bool:
         return True
     return (measured.get("model") != models.NANO.pins(root).identity
             or minor(measured["nullpii"]) != minor(build.nullpii_version(root)))
+
+
+def nano_covered(root: Path, prs: list[dict], runs: list[dict]) -> str | None:
+    """Why a due nano run need not be dispatched, None when it must be.
+    `prs` are the open same-repository nano numbers PRs, each with the
+    `measured` record of its published-bench/nano/OUTPUTS.json; `runs` the
+    queued or running nano runs of bench.yml, each with the content of
+    nano-model.json (`pins`) and package.json's `version` at its commit.
+    Either covers this build when it measured, or measures, the build
+    nano-model.json pins now in the same major.minor."""
+    identity, current = models.NANO.pins(root).identity, minor(build.nullpii_version(root))
+
+    def same(model: object, version: object) -> bool:
+        try:
+            return model == identity and minor(str(version)) == current
+        except ValueError:
+            return False
+
+    for pr in prs:
+        measured = pr.get("measured") or {}
+        if same(measured.get("model"), measured.get("nullpii")):
+            return f"open nano numbers PR #{pr.get('number')} ({pr.get('branch')}) measured this build"
+    for run in runs:
+        try:
+            model = models.nano_pins_of(run["pins"]).identity
+        except (KeyError, TypeError, AttributeError, models.ModelError):
+            continue
+        if same(model, run.get("version")):
+            return f"nano run {run.get('run')} of {run.get('sha')} is measuring this build"
+    return None
 
 
 def models_due(root: Path = views.ROOT,

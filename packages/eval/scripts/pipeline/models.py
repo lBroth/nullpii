@@ -74,7 +74,11 @@ def nano_identity(repo: str, files: dict[str, str]) -> str:
 
 def nano_pins(root: Path) -> Pins:
     """The files nano-model.json pins, by SHA-256."""
-    data = json.loads((root / NANO_PINS).read_text(encoding="utf-8"))
+    return nano_pins_of(json.loads((root / NANO_PINS).read_text(encoding="utf-8")))
+
+
+def nano_pins_of(data: dict) -> Pins:
+    """The files a nano-model.json's content pins, by SHA-256."""
     files = {name: pin["sha256"] for name, pin in data["files"].items()}
     if not files or not all(SHA256.fullmatch(sha) for sha in files.values()):
         raise ModelError(f"{NANO_PINS}: every file needs a 64-hex sha256")

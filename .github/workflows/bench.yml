@@ -1,4 +1,6 @@
 name: bench
+# A nano run is named apart, so the plan job can find one queued or running.
+run-name: bench ${{ inputs.model || 'on push' }}
 
 # Re-measures nullpii's published benchmark (AB-1, R3, PIIMB, in the
 # `default` and `everything` configurations) on GitHub-hosted CPU runners
@@ -128,6 +130,7 @@ jobs:
     permissions:
       contents: read
       actions: write  # dispatch nullpii-nano's own run
+      pull-requests: read  # the open nano numbers PRs
     outputs:
       model: ${{ steps.plan.outputs.model }}
     steps:
@@ -161,9 +164,50 @@ jobs:
           if grep -qx 'full=true' "$RUNNER_TEMP/plan.txt"; then model=full; else model=none; fi
           echo "model=$model" >> "$GITHUB_OUTPUT"
           grep '^nano=' "$RUNNER_TEMP/plan.txt" >> "$GITHUB_OUTPUT"
+      # Until its numbers PR merges, nullpii-nano stays due: a build and
+      # minor already measured by an open nano numbers PR, or by a queued
+      # or running nano run, is not dispatched again (a newer run would
+      # only replace that PR with the same numbers). This step and the
+      # dispatch hold the token; neither runs pip or the pipeline.
+      - name: Read what already measures nullpii-nano's build
+        if: ${{ steps.plan.outputs.nano == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          dir="$RUNNER_TEMP/covered"
+          mkdir -p "$dir"
+          echo '[]' > "$dir/prs.json"
+          echo '[]' > "$dir/runs.json"
+          raw=(-H 'Accept: application/vnd.github.raw')
+          append() { local to="$dir/$1"; shift; jq -c "$@" "$to" > "$to.next" && mv "$to.next" "$to"; }
+          gh pr list --state open --limit 100 --json number,headRefName,headRefOid,isCrossRepository \
+            --jq '.[] | select((.isCrossRepository | not) and (.headRefName | test("^bench/nano-run-[0-9]+$"))) | [.number, .headRefName, .headRefOid] | @tsv' \
+            > "$dir/prs.tsv"
+          while IFS=$'\t' read -r number branch sha; do
+            measured=$(gh api "${raw[@]}" "repos/$GH_REPO/contents/packages/eval/published-bench/nano/OUTPUTS.json?ref=$sha" | jq -c '.measured // {}') || continue
+            # shellcheck disable=SC2016 # jq's own $variables
+            append prs.json --argjson n "$number" --arg b "$branch" --argjson m "$measured" '. + [{number: $n, branch: $b, measured: $m}]'
+          done < "$dir/prs.tsv"
+          gh run list --workflow bench.yml --limit 100 --json databaseId,status,headSha,displayTitle \
+            --jq '.[] | select(.displayTitle == "bench nano" and .status != "completed") | [.databaseId, .headSha] | @tsv' \
+            > "$dir/runs.tsv"
+          while IFS=$'\t' read -r run sha; do
+            pins=$(gh api "${raw[@]}" "repos/$GH_REPO/contents/packages/atlassian-forge/nano-model.json?ref=$sha" | jq -c .) || continue
+            version=$(gh api "${raw[@]}" "repos/$GH_REPO/contents/package.json?ref=$sha" | jq -r .version) || continue
+            # shellcheck disable=SC2016 # jq's own $variables
+            append runs.json --argjson r "$run" --arg s "$sha" --argjson p "$pins" --arg v "$version" '. + [{run: $r, sha: $s, pins: $p, version: $v}]'
+          done < "$dir/runs.tsv"
+      - name: Decide whether nullpii-nano's run is dispatched
+        id: covered
+        if: ${{ steps.plan.outputs.nano == 'true' }}
+        run: |
+          python -I "$PIPELINE" nano-covered --prs "$RUNNER_TEMP/covered/prs.json" --runs "$RUNNER_TEMP/covered/runs.json" \
+            2> "$RUNNER_TEMP/covered/why.txt" >> "$GITHUB_OUTPUT"
+          tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/covered/why.txt"
       # The token that may start a run is given to this step alone.
       - name: Dispatch nullpii-nano's run
-        if: ${{ steps.plan.outputs.nano == 'true' }}
+        if: ${{ steps.covered.outputs.dispatch == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

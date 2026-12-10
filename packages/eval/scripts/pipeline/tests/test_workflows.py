@@ -449,6 +449,51 @@ def test_a_cancelled_waiting_run_loses_nothing(tmp_path):
     assert plan.models_due(root, since) == {"full": True, "nano": False}
 
 
+def _pins(**files):
+    data = json.loads((views.ROOT / models.NANO_PINS).read_text())
+    for name, sha in files.items():
+        data["files"][name]["sha256"] = sha
+    return data
+
+
+OLDER_PINS = _pins(**{next(iter(_pins()["files"])): "0" * 64})
+
+
+@pytest.mark.parametrize("prs, runs, dispatched", [
+    # Nothing measures it: dispatched.
+    ([], [], True),
+    # A waiting numbers PR of this build and minor: not dispatched again.
+    ([{"number": 7, "branch": "bench/nano-run-1", "measured": {"nullpii": "0.6.2", "model": PINNED}}], [], False),
+    # A waiting PR of an older build, or of another minor: dispatched (the
+    # newer PR supersedes it).
+    ([{"number": 7, "branch": "bench/nano-run-1", "measured": {"nullpii": "0.6.0", "model": OLD_BUILD}}], [], True),
+    ([{"number": 7, "branch": "bench/nano-run-1", "measured": {"nullpii": "0.5.9", "model": PINNED}}], [], True),
+    ([{"number": 7, "branch": "bench/nano-run-1", "measured": {}}], [], True),
+    # A queued or running nano run of a commit that pins this build.
+    ([], [{"run": 1, "sha": "d" * 40, "pins": _pins(), "version": "0.6.0"}], False),
+    # One of older pins, or of another minor, or unreadable: dispatched.
+    ([], [{"run": 1, "sha": "d" * 40, "pins": OLDER_PINS, "version": "0.6.0"}], True),
+    ([], [{"run": 1, "sha": "d" * 40, "pins": _pins(), "version": "0.5.0"}], True),
+    ([], [{"run": 1, "sha": "d" * 40, "pins": {}, "version": "0.6.0"}], True),
+])
+def test_a_due_nano_run_is_not_dispatched_while_one_already_measures_this_build(tmp_path, prs, runs, dispatched):
+    root = _tree(tmp_path, "0.6.0", ("0.6.0", OLD_BUILD))
+    assert plan.models_due(root, _since({MEASURED_AT: []}))["nano"] is True
+    assert (plan.nano_covered(root, prs, runs) is None) is dispatched
+
+
+def test_the_plan_job_feeds_the_open_nano_prs_and_runs_to_the_decision():
+    job = _jobs(BENCH)["plan"]
+    assert "run-name: bench ${{ inputs.model || 'on push' }}" in BENCH.read_text()
+    assert 'test("^bench/nano-run-[0-9]+$")' in job and "isCrossRepository | not" in job
+    assert '.displayTitle == "bench nano" and .status != "completed"' in job
+    assert "packages/eval/published-bench/nano/OUTPUTS.json?ref=$sha" in job
+    assert f"contents/{models.NANO_PINS}?ref=$sha" in job and "contents/package.json?ref=$sha" in job
+    assert 'nano-covered --prs "$RUNNER_TEMP/covered/prs.json" --runs "$RUNNER_TEMP/covered/runs.json"' in job
+    assert "if: ${{ steps.covered.outputs.dispatch == 'true' }}" in job
+    assert approval.BRANCH.fullmatch("bench/nano-run-12")
+
+
 def test_git_names_the_files_changed_since_a_commit_and_none_for_an_unknown_one():
     head = subprocess.run(["git", "-C", str(views.ROOT), "rev-parse", "HEAD"], capture_output=True, text=True,
                           check=True).stdout.strip()
@@ -471,8 +516,9 @@ def test_the_plan_job_dispatches_the_nano_run_and_hands_the_model_on():
     # where pip and the pipeline run.
     steps = job.split("      - ")
     holding = [step for step in steps if "GH_TOKEN" in step]
-    assert len(holding) == 1 and "gh workflow run bench.yml --ref main -f model=nano" in holding[0]
-    assert "steps.plan.outputs.nano == 'true'" in holding[0] and "python" not in holding[0]
+    assert len(holding) == 2 and not any("python" in step or "pip" in step for step in holding)
+    assert "gh workflow run bench.yml --ref main -f model=nano" in holding[1]
+    assert "steps.covered.outputs.dispatch == 'true'" in holding[1]
     assert ".measured.commit" in job and "fetch --quiet --no-tags --depth=1 origin \"$measured\"" in job
     jobs = _jobs(BENCH)
     assert all("plan" in re.search(r"needs: (.+)", jobs[n]).group(1)

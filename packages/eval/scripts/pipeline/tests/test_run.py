@@ -269,6 +269,18 @@ def test_plan_prints_a_line_per_model_for_github_output(capsys, monkeypatch):
     assert capsys.readouterr().out == "full=false\nnano=true\n"
 
 
+def test_nano_covered_prints_whether_to_dispatch_and_why_not(tmp_path, capsys, monkeypatch):
+    (tmp_path / "prs.json").write_text("[]")
+    (tmp_path / "runs.json").write_text("[]")
+    monkeypatch.setattr("pipeline.plan.nano_covered", lambda root, prs, runs: None)
+    bench_pipeline.main(["nano-covered", "--prs", str(tmp_path / "prs.json"), "--runs", str(tmp_path / "runs.json")])
+    assert capsys.readouterr().out == "dispatch=true\n"
+    monkeypatch.setattr("pipeline.plan.nano_covered", lambda root, prs, runs: "open nano numbers PR #7")
+    bench_pipeline.main(["nano-covered", "--prs", str(tmp_path / "prs.json"), "--runs", str(tmp_path / "runs.json")])
+    out = capsys.readouterr()
+    assert out.out == "dispatch=false\n" and "not dispatched: open nano numbers PR #7" in out.err
+
+
 def test_with_no_nano_run_published_everything_is_new(tmp_path, monkeypatch):
     monkeypatch.setattr(models, "NANO", dataclasses.replace(models.NANO, published=tmp_path / "none"))
     report = tmp_path / "report.md"

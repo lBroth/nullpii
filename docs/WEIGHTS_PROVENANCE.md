@@ -50,9 +50,9 @@ Most of the training text is synthetic. Three sources are real text: the package
 
 ## The Jira app's small model
 
-The Jira app bundles a smaller copy of the nullpii 0.5 weights, to fit Forge's 100 MB limit: 43,000 vocabulary pieces instead of 250,000, and weights quantised to 4 bits. No training: the script [`shrink_model.py`](https://github.com/lBroth/nullpii/blob/main/packages/atlassian-forge/scripts/shrink_model.py) only drops pieces and rounds weights.
+The Jira app bundles a smaller copy of the nullpii 0.5 weights, to fit Forge's 100 MB limit: a smaller vocabulary and quantised weights, as `nano-model.json` sets them. No training: the script [`shrink_model.py`](https://github.com/lBroth/nullpii/blob/main/packages/atlassian-forge/scripts/shrink_model.py) only drops pieces and rounds weights. It is published as [`lBroth/nullpii-nano`](https://huggingface.co/lBroth/nullpii-nano); [`nano-model.json`](https://github.com/lBroth/nullpii/blob/main/packages/atlassian-forge/nano-model.json) pins its inputs and its files by SHA-256.
 
-To pick 16,000 of the pieces, it counts how often each one appears in two texts: the Nemotron-PII train split (the model's own training data, not the test split nullpii is measured on) and WikiText-2 (English Wikipedia, CC BY-SA 3.0). No benchmark set is used. PIIMB's nemotron-pii task overlaps this data and is already reported as nullpii's training family (see `packages/eval/METHOD.md`).
+To pick the pieces it keeps by frequency, it counts how often each one appears in two texts: the Nemotron-PII train split (the model's own training data, not the test split nullpii is measured on) and WikiText-2 (English Wikipedia, CC BY-SA 3.0). No benchmark set is used. PIIMB's nemotron-pii task overlaps this data and is already reported as nullpii's training family (see `packages/eval/METHOD.md`).
 
 ## Status
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import sys
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
@@ -37,7 +38,7 @@ def write(keys: Iterable[str], out: Path, loaders: dict[str, Loader] | None = No
     file appears whole or not at all, so captures of several presets that
     write the same texts side by side never read a half-written one."""
     out.parent.mkdir(parents=True, exist_ok=True)
-    partial = out.with_name(f"{out.name}.{os.getpid()}.partial")
+    partial = out.with_name(f"{out.name}.{os.getpid()}.{threading.get_ident()}.partial")
     n = 0
     with partial.open("w", encoding="utf-8") as f:
         for row in rows(keys, loaders):

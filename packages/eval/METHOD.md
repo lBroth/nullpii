@@ -633,6 +633,18 @@ The clinical notes are the only medical text, and the only Greek, in the gated s
 - PIIMB shaped one design decision. An earlier result, on which nullpii missed every category it did not mask then, is why the five extended categories exist. They were masked by default until 0.5; the 0.5 default for coding agents leaves them readable. PIIMB has not been used to tune anything.
 <!-- piimb:end -->
 
+## nullpii-nano
+
+nullpii-nano is the smaller model the Jira app ships: nullpii 0.5's weights quantised, with a smaller vocabulary (`packages/atlassian-forge/scripts/shrink_model.py`; `nano-model.json` sets how and pins its inputs and its files). It is measured with the same pipeline, sets, presets, scorers and workflow as the full model, on the CPU, but only on updates: the benchmark workflow measures it when `nano-model.json` changes or nullpii's minor version does, never on a patch, builds it from its pinned inputs as the release does, and writes its outputs to `published-bench/nano/` and the rows below in a numbers PR of its own (`bench_pipeline.py run --model nano` on a local machine is the fallback). A capture loads it from a directory whose files must be the pinned ones, and records the model as the SHA-256 of those pins. The benchmark runs it on the native runtime (onnxruntime-node, the core's `dist/`), like every other nullpii number here: on Forge's WebAssembly runtime a run takes many times longer. The Jira app runs it on that WebAssembly runtime (onnxruntime-web, one thread), so `bench_pipeline.py parity` captures a sample through both and compares the spans text by text; its counts are in `published-bench/nano/parity.json` and below the table.
+
+<!-- nano:begin -->
+[`lBroth/nullpii-nano`](https://huggingface.co/lBroth/nullpii-nano) keeps 43,000 vocabulary pieces and quantises the weights to 4 bits: its four files are 83 MB. This build of nullpii-nano has not been measured by the benchmark pipeline yet.
+<!-- nano:end -->
+
+<!-- nano-parity:begin -->
+The check that the Forge runtime finds the same spans as the native one (`bench_pipeline.py parity`) has not been run on this build of nullpii-nano yet.
+<!-- nano-parity:end -->
+
 ## Latency
 
 Latency is timed by hand on a quiet machine, never by the benchmark workflow. Every tool runs on the same texts of coding-agent material (code, logs, prose and tool output) at 2,000, 30,000 and 100,000 characters, after a warm-up, each at its default setting. `scripts/ab/harness.mjs` builds the texts from files of this repository at a fixed commit, recorded with each timing (`dump-corpus` writes them, and `scripts/ab/competitor_latency.py` times the other tools on them). On GPU every tool runs the full plan, in rounds, and the table shows the median of the rounds' medians. On CPU the full plan takes hours for a single tool, so every tool runs the short plan, a subset of the full plan's texts, and the table shows their median. The README's tables and chart, the rows in [Results at a glance](#results-at-a-glance) and the paragraphs below are rendered from [`published-bench/latency/latency.json`](https://github.com/lBroth/nullpii/blob/main/packages/eval/published-bench/latency/latency.json), which no run of the workflow changes; a new timing is added by hand (`bench_pipeline.py latency-run` turns a harness file into the run it keeps) and needs the owner's `bench-accept-manual`.

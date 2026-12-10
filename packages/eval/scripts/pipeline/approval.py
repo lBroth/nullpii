@@ -9,17 +9,18 @@ the commit and its content, never from the PR's branch name alone:
 - The head carries a trusted `bench/compare`: one the Actions bot set,
   whose target is a run of bench.yml on main (a push or a dispatch) that
   measured the head's parent, the commit bench.yml's numbers commit sits
-  on (and, on a branch of this repository named `bench/run-<id>`, that very
-  run). Then: success when compare found numbers that only moved; when
-  something got worse, success only while the repository owner's
-  `bench-accept-worse` label is on a PR of this head and the owner added
-  it last; any other state, failure.
+  on (and, on a branch of this repository named `bench/run-<id>`, or
+  `bench/nano-run-<id>` for nullpii-nano, that very run). Then: success
+  when compare found numbers that only moved; when something got worse,
+  success only while the repository owner's `bench-accept-worse` label is
+  on a PR of this head and the owner added it last; any other state,
+  failure.
 - No trusted `bench/compare`: failure for a branch of this repository named
-  `bench/run-<id>` (a push to a numbers PR, or a branch of that name
-  bench.yml did not measure); failure for a PR that changes
-  `packages/eval/published-bench/` (a hand edit of the published outputs),
-  until the owner's `bench-accept-manual` label is on it, added last by the
-  owner; success otherwise.
+  `bench/run-<id>` or `bench/nano-run-<id>` (a push to a numbers PR, or a
+  branch of that name bench.yml did not measure); failure for a PR that
+  changes `packages/eval/published-bench/` (a hand edit of the published
+  outputs), until the owner's `bench-accept-manual` label is on it, added
+  last by the owner; success otherwise.
 
 A label is replayed: of its `labeled` and `unlabeled` events, in order, the
 last must be `labeled`, by the owner, and the label must be on the PR now.
@@ -42,7 +43,8 @@ import subprocess
 from dataclasses import dataclass, field
 
 BOT = "github-actions[bot]"
-BRANCH = re.compile(r"bench/run-([0-9]+)")
+# A numbers PR's branch: the full model's runs, then nullpii-nano's.
+BRANCH = re.compile(r"bench/(?:nano-)?run-([0-9]+)")
 COMPARE_CONTEXT = "bench/compare"
 APPROVAL_CONTEXT = "bench/approval"
 ACCEPT_LABEL = "bench-accept-worse"

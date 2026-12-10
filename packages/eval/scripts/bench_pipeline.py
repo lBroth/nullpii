@@ -39,9 +39,10 @@
   measured-differs
              exit 3 when published-bench says it measured another nullpii
              version or model than a run did (a numbers PR is due), 0 when not
-  model-card check that MODEL_CARD.md is the card of the release being
-             tagged, and with --upload put it on the model repository
-             (pipeline/card.py)
+  model-card check that a model card (MODEL_CARD.md, or --model nano's
+             MODEL_CARD_NANO.md) is the card of the release being tagged,
+             and with --upload put it on the model repository, with the
+             nano model's --weights for nano (pipeline/card.py)
   latency-run
              print a latency harness file as published-bench/latency/
              latency.json keeps a run of nullpii: aggregates only, no local
@@ -65,17 +66,20 @@ The frozen inputs hold real secrets: no step prints a row.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from pipeline import (  # noqa: E402
-    artifact, build, capture, card, compare, frozen, latency, parts, proposal, recipe, render, reproduce, settings,
-    texts, views,
+    artifact, build, capture, card, compare, frozen, latency, models, parity, parts, plan, proposal, recipe,
+    render, reproduce, settings, texts, views,
 )
 from pipeline.parts import Shard  # noqa: E402
 from pipeline.prose import RenderError  # noqa: E402
@@ -176,17 +180,34 @@ def _group_texts(work: Work, group: str, f: frozen.Frozen) -> Path:
     return work.texts(source)
 
 
-def _run_capture(group: str, dist: Path, texts_path: Path, part: Path, preset: str, resume: bool) -> None:
+def _run_capture(group: str, dist: Path, texts_path: Path, part: Path, preset: str, resume: bool,
+                 engine: capture.Engine) -> None:
     if group in parts.CHECKPOINT_GROUPS:
-        capture.checkpoints(dist, texts_path, part, preset, resume)
+        capture.checkpoints(dist, texts_path, part, preset, resume, engine)
     elif group == parts.PIIMB_GROUP:
-        capture.spans(dist, texts_path, part / parts.piimb_file(preset), preset, resume)
+        capture.spans(dist, texts_path, part / parts.piimb_file(preset), preset, resume, engine)
     else:
-        result = artifact.check_roundtrip(capture.roundtrip(dist, texts_path, preset))
+        result = artifact.check_roundtrip(capture.roundtrip(dist, texts_path, preset, engine))
         (part / parts.ROUNDTRIP_FILE).write_text(json.dumps(result) + "\n", encoding="utf-8")
 
 
-def _capture_part(work: Work, group: str, f: frozen.Frozen, args: argparse.Namespace) -> None:
+def _model(args: argparse.Namespace) -> models.Model:
+    return models.MODELS[args.model]
+
+
+def _measured(args: argparse.Namespace) -> dict[str, str]:
+    """What a capture with these arguments measures (`build.measured`):
+    the nano model's directory checked against its pins."""
+    try:
+        return build.measured(views.ROOT, _model(args), args.model_dir)
+    except models.ModelError as e:
+        raise SystemExit(f"{args.command}: {e}") from e
+
+
+def _capture_part(work: Work, group: str, f: frozen.Frozen, args: argparse.Namespace,
+                  full: Path | None = None) -> None:
+    """One part: shard `args.shard` of `group` in `args.preset`. `full` is
+    the group's texts when the caller wrote them already."""
     preset = args.preset or DEFAULT_PRESET
     if group == parts.ROUNDTRIP_GROUP and preset != ROUNDTRIP_PRESET:
         raise SystemExit(f"capture --group roundtrip runs in the {ROUNDTRIP_PRESET} preset only, not {preset}")
@@ -194,19 +215,20 @@ def _capture_part(work: Work, group: str, f: frozen.Frozen, args: argparse.Names
     part = work.part(group, preset, shard)
     part.mkdir(parents=True, exist_ok=True)
     (part / parts.PART_MARKER).unlink(missing_ok=True)
-    full = _group_texts(work, group, f)
+    full = full or _group_texts(work, group, f)
     suffix = f"-limit{args.limit}" if args.limit is not None else ""
     shard_texts = work.texts(f"{group}-{shard.label}{suffix}")
     rows, totals = parts.select(full, shard_texts, shard, args.limit)
     if args.limit is not None:
         work.limited.write_text(json.dumps({"limit": args.limit}) + "\n", encoding="utf-8")
     if rows:
-        _run_capture(group, args.dist, shard_texts, part, preset, args.resume)
+        _run_capture(group, args.dist, shard_texts, part, preset, args.resume,
+                     capture.Engine(args.model_dir, getattr(args, "threads", None)))
     elif group == parts.ROUNDTRIP_GROUP:
         (part / parts.ROUNDTRIP_FILE).write_text(json.dumps(
             {"docs": 0, "masked": 0, "roundtrip_failures": 0, "failing_idx": {}}) + "\n", encoding="utf-8")
     parts.check_output(part, group, preset, rows)
-    parts.write_marker(part, group, preset, shard, rows, totals, args.limit, build.measured(views.ROOT))
+    parts.write_marker(part, group, preset, shard, rows, totals, args.limit, _measured(args))
     print(f"{part.name}: {sum(rows.values())} of {sum(totals.values())} texts captured as {settings.tool_name(preset)}"
           + (f" (limited to {args.limit} per set: a dry run, never scored)" if args.limit is not None else ""))
 
@@ -219,8 +241,18 @@ def _capture_recognizers(work: Work, dist: Path, f: frozen.Frozen) -> None:
     artifact.check_recognizers(work.recognizers())
 
 
+def _refuse_model_env() -> None:
+    """The library loads NULLPII_MODEL_DIR's model when it is set, which
+    would measure another model than the one recorded."""
+    if os.environ.get(MODEL_DIR_ENV):
+        raise SystemExit(f"{MODEL_DIR_ENV} is set: unset it, the model a capture measures is --model's"
+                         " (the nano model's directory is --model-dir)")
+
+
 def cmd_capture(args: argparse.Namespace) -> None:
     work = Work(args.work)
+    _refuse_model_env()
+    _measured(args)
     if args.group == UNPRESET_GROUP and (args.preset, args.resume, args.shard, args.limit) != (None, False, None, None):
         raise SystemExit(f"capture --group {UNPRESET_GROUP} takes none of --preset, --resume, --shard, --limit")
     if args.limit is not None and args.limit < 1:
@@ -230,6 +262,170 @@ def cmd_capture(args: argparse.Namespace) -> None:
         _capture_recognizers(work, args.dist, f)
     else:
         _capture_part(work, args.group, f, args)
+
+
+# A local run: every part bench.yml's matrix captures, several at once ----------
+
+MODEL_DIR_ENV = "NULLPII_MODEL_DIR"
+
+
+@dataclass(frozen=True)
+class Task:
+    """One part of a run: a text group's shard in a preset, or the
+    recognizer pack (no preset, no shard)."""
+
+    group: str
+    preset: str | None = None
+    shard: Shard | None = None
+
+    @property
+    def name(self) -> str:
+        return UNPRESET_GROUP if self.shard is None else parts.part_name(self.group, self.preset, self.shard)
+
+
+def run_tasks() -> list[Task]:
+    """bench.yml's matrix: each capture `score` needs, cut into the CI's
+    shards, and the recognizer pack, which takes seconds, first."""
+    return [Task(UNPRESET_GROUP)] + [Task(g, p, Shard(k, parts.CI_SHARDS[g]))
+                                     for g, p in CAPTURES for k in range(1, parts.CI_SHARDS[g] + 1)]
+
+
+def _done(work: Work, task: Task) -> bool:
+    if task.shard is None:
+        return all((work.recognizers() / f"{key}.jsonl").is_file() for key in settings.AB1_GOLD)
+    return (work.part(task.group, task.preset, task.shard) / parts.PART_MARKER).is_file()
+
+
+def default_jobs() -> int:
+    """Half the logical CPUs: a worker each, two threads each."""
+    return max(1, (os.cpu_count() or 1) // 2)
+
+
+def threads_per_job(jobs: int) -> int:
+    """The logical CPUs shared out between the workers, so that they never
+    ask for more threads than there are CPUs."""
+    return max(1, (os.cpu_count() or 1) // jobs)
+
+
+def _task_args(args: argparse.Namespace, task: Task) -> argparse.Namespace:
+    return argparse.Namespace(**{**vars(args), "preset": task.preset, "shard": f"{task.shard.index}/{task.shard.count}"})
+
+
+def _run_task(work: Work, f: frozen.Frozen, args: argparse.Namespace, task: Task, full: dict[str, Path]) -> None:
+    if task.shard is None:
+        _capture_recognizers(work, args.dist, f)
+        print(f"{UNPRESET_GROUP}: captured", flush=True)
+    else:
+        _capture_part(work, task.group, f, _task_args(args, task), full[task.group])
+
+
+def _run_all(work: Work, f: frozen.Frozen, args: argparse.Namespace, tasks: list[Task]) -> list[str]:
+    """Run `tasks`, `args.jobs` at a time; returns the parts that failed,
+    each with why. A failed part never stops the others."""
+    full = {group: _group_texts(work, group, f) for group in sorted({t.group for t in tasks if t.shard is not None})}
+    failed = []
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        running = {pool.submit(_run_task, work, f, args, task, full): task for task in tasks}
+        for done in as_completed(running):
+            try:
+                done.result()
+            except Exception as e:  # noqa: BLE001 - every failure is reported, and the run fails
+                failed.append(f"{running[done].name}: {e}")
+                print(f"{running[done].name}: failed ({e})", flush=True)
+    return failed
+
+
+RUN_STAMP = "RUN.json"
+
+
+def dist_identity(dist: Path) -> str:
+    """The SHA-256 of every file of a built nullpii (path and SHA-256 of
+    each, sorted): a rebuilt dist is another one."""
+    files = sorted(p for p in dist.rglob("*") if p.is_file())
+    if not files:
+        raise SystemExit(f"run: {dist} holds no file: give the built nullpii's dist/")
+    lines = "".join(f"{p.relative_to(dist).as_posix()}:{models.sha256(p)}\n" for p in files)
+    return hashlib.sha256(lines.encode("utf-8")).hexdigest()
+
+
+def _stamp(work: Work, args: argparse.Namespace, measured: dict[str, str]) -> None:
+    """`W/RUN.json` records what a run measures and with which dist; a
+    resumed run must measure the same, so that no part mixes builds."""
+    stamp = {"measured": measured, "dist": str(args.dist.resolve()), "dist_sha256": dist_identity(args.dist),
+             "limit": args.limit}
+    path = work.root / RUN_STAMP
+    if not args.resume:
+        work.root.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(stamp, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        return
+    if not path.is_file():
+        raise SystemExit(f"run: {work.root} has no {RUN_STAMP}, so what its parts measured is unknown: give a new --work")
+    before = json.loads(path.read_text(encoding="utf-8"))
+    differs = sorted(k for k in stamp if before.get(k) != stamp[k])
+    if differs:
+        raise SystemExit(f"run: --resume would mix runs: {', '.join(differs)} differ from what {path} records;"
+                         " resume with the same model, dist, machine and --limit, or give a new --work")
+
+
+def cmd_run(args: argparse.Namespace) -> None:
+    """Every part bench.yml captures, `--jobs` at a time on this machine,
+    then `score`."""
+    work = Work(args.work)
+    _refuse_model_env()
+    if args.jobs < 1 or (args.threads is not None and args.threads < 1):
+        raise SystemExit("run: --jobs and --threads take 1 or more")
+    args.threads = args.threads or threads_per_job(args.jobs)
+    measured = _measured(args)
+    tasks = run_tasks()
+    if not args.resume and ((work.root / RUN_STAMP).exists() or work.recognizers().exists() or any(
+            work.part(t.group, t.preset, t.shard).exists() for t in tasks if t.shard is not None)):
+        raise SystemExit(f"run: {work.root} already holds parts: --resume to continue that run, or a new --work")
+    _stamp(work, args, measured)
+    todo = [t for t in tasks if not (args.resume and _done(work, t))]
+    f = frozen.verify(args.frozen) if args.limit is None else frozen.verify(args.frozen, only=frozen.SETS)
+    print(f"run: {len(todo)} of {len(tasks)} parts to capture, {args.jobs} at a time, {args.threads} threads each;"
+          f" nullpii {measured['nullpii']} with {measured['model']} on {measured['cpu']}", flush=True)
+    failed = _run_all(work, f, args, todo)
+    if failed:
+        raise SystemExit("run: these parts failed (run again with --resume to capture them):\n  " + "\n  ".join(failed))
+    if args.limit is not None:
+        print(f"run: limited to {args.limit} texts per set, a dry run: not scored")
+        return
+    _score(work, f)
+
+
+# nullpii-nano on the Forge runtime against the native one --------------------------
+
+def cmd_parity(args: argparse.Namespace) -> None:
+    """The first `--limit` texts of each AB-1 and R3 set captured through
+    the native dist and the Forge runtime's, their spans compared
+    (`parity.py`), the counts written to `--out`."""
+    _refuse_model_env()
+    if args.limit < 1:
+        raise SystemExit("parity: --limit takes 1 or more")
+    if args.work.exists() and any(args.work.iterdir()):
+        raise SystemExit(f"parity: {args.work} is not empty: give a new --work")
+    args.model = models.NANO.key
+    measured = _measured(args)
+    f = frozen.verify(args.frozen, only=frozen.SETS)
+    dirs: dict[str, list[Path]] = {}
+    for side, dist in ((parity.NATIVE, args.native), (parity.WASM, args.wasm)):
+        work = Work(args.work / side)
+        side_args = argparse.Namespace(**{**vars(args), "dist": dist, "shard": None, "resume": False, "threads": None})
+        for group in parity.GROUPS:
+            _capture_part(work, group, f, side_args)
+        dirs[side] = [work.part(group, args.preset, parts.WHOLE) for group in parity.GROUPS]
+    try:
+        sets = parity.compare(dirs[parity.NATIVE], dirs[parity.WASM])
+    except parity.ParityError as e:
+        raise SystemExit(f"parity: {e}") from e
+    record = {"model": measured["model"], "nullpii": measured["nullpii"], "cpu": measured["cpu"],
+              "preset": args.preset, "limit": args.limit, "sets": sets}
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    t = parity.totals(sets)
+    print(f"parity: the same spans in {t['identical']} of {t['texts']} texts; spans found only natively"
+          f" {t['only_native']}, only on WebAssembly {t['only_wasm']}; written to {args.out}")
 
 
 def missing_captures(work: Work, assembled: parts.Assembled) -> list[str]:
@@ -242,7 +438,10 @@ def missing_captures(work: Work, assembled: parts.Assembled) -> list[str]:
 
 
 def cmd_score(args: argparse.Namespace) -> None:
-    work, f = Work(args.work), frozen.verify(args.frozen)
+    _score(Work(args.work), frozen.verify(args.frozen))
+
+
+def _score(work: Work, f: frozen.Frozen) -> None:
     if work.limited.is_file():
         raise SystemExit(f"score: {work.root} holds a limited capture (--limit, a dry run), which is never scored;"
                          " capture into a new work directory")
@@ -347,6 +546,8 @@ def cmd_compare(args: argparse.Namespace) -> int:
         return _write_report(compare.compare(args.new, args.reference, layout), "", args.report)
     if args.published_names or args.frozen is None:
         raise SystemExit("compare --published-bench takes --frozen, and reads the row names from published-bench")
+    if args.model == models.NANO.key:
+        return _compare_nano(args)
     names = views.layout_names(settings.PUBLISHED)
     if names == views.RUN_NAMES:
         against = f"published-bench/, a run of the pipeline ({views.measured_version(settings.PUBLISHED, names)})"
@@ -359,15 +560,30 @@ def cmd_compare(args: argparse.Namespace) -> int:
         return _write_report(compare.compare(args.new, Path(tmp), compare.PUBLISHED), against, args.report)
 
 
+def _compare_nano(args: argparse.Namespace) -> int:
+    """A nano run against the nano run published-bench/nano/ holds; with
+    none there yet, everything is new (a numbers PR is due)."""
+    published = models.NANO.published
+    if not (published / views.OUTPUTS_MARKER).is_file():
+        text = "No nullpii-nano run is in published-bench/nano/ yet: every number of this run is new.\n"
+        if args.report:
+            args.report.write_text(text, encoding="utf-8")
+        print(text, end="")
+        return compare.EXIT_CHANGED
+    against = f"published-bench/nano/, a run of the pipeline ({views.measured_version(published, views.RUN_NAMES)})"
+    return _write_report(compare.compare(args.new, published, compare.RUN), against, args.report)
+
+
 EXIT_RENDER_DIFFERS = 5
 
 
 def cmd_render(args: argparse.Namespace) -> int:
+    model = models.MODELS[args.model]
     try:
         if args.check:
-            diffs = render.check(args.run)
+            diffs = render.check(args.run, model=model)
         else:
-            diffs = render.render(args.run)
+            diffs = render.render(args.run, model=model)
     except (RenderError, ViewError, render.DocError) as e:  # LatencyError is a RenderError
         raise SystemExit(f"render: {e}") from e
     if args.check:
@@ -398,10 +614,14 @@ def cmd_propose(args: argparse.Namespace) -> None:
 def cmd_measured_differs(args: argparse.Namespace) -> int:
     """0 when published-bench says it measured the run's nullpii and model,
     3 when not (a numbers PR is due even if no number moved)."""
+    where = models.NANO.published if args.model == models.NANO.key else settings.PUBLISHED
+    if args.model == models.NANO.key and not (where / views.OUTPUTS_MARKER).is_file():
+        print("published-bench/nano/ holds no nullpii-nano run yet")
+        return compare.EXIT_CHANGED
     try:
         run = views.measured(args.run, views.RUN_NAMES)
-        names = views.layout_names(settings.PUBLISHED)
-        published = views.measured(settings.PUBLISHED, names)
+        names = views.layout_names(where)
+        published = views.measured(where, names)
     except ViewError as e:
         raise SystemExit(f"measured-differs: {e}") from e
     keys = ("nullpii", "model", "backend")
@@ -413,13 +633,42 @@ def cmd_measured_differs(args: argparse.Namespace) -> int:
     return compare.EXIT_CHANGED
 
 
-def cmd_model_card(args: argparse.Namespace) -> None:
+def cmd_plan(args: argparse.Namespace) -> None:
+    """Which models a run on a push re-measures, from the state of the
+    tree and published-bench, as `key=true|false` lines for
+    $GITHUB_OUTPUT (`plan.py`)."""
+    for key, due in plan.models_due().items():
+        print(f"{key}={'true' if due else 'false'}")
+
+
+def cmd_nano_covered(args: argparse.Namespace) -> None:
+    """Whether a due nano run is dispatched (`plan.nano_covered`), as a
+    `dispatch=true|false` line for $GITHUB_OUTPUT; the reason it is not
+    goes to stderr. When the open PRs or runs could not be read (a file
+    missing or not a JSON list), it is dispatched: a duplicate run costs
+    time, a missed one a measurement."""
     try:
-        checked = card.check(views.ROOT, args.tag)
+        prs, runs = (json.loads(f.read_text(encoding="utf-8")) for f in (args.prs, args.runs))
+    except (OSError, ValueError) as e:
+        prs = runs = None
+        print(f"the open nano numbers PRs and runs could not be read ({e}): dispatching", file=sys.stderr)
+    if not isinstance(prs, list) or not isinstance(runs, list):
+        print("dispatch=true")
+        return
+    reason = plan.nano_covered(views.ROOT, prs, runs)
+    if reason is not None:
+        print(f"nullpii-nano is due but not dispatched: {reason}", file=sys.stderr)
+    print(f"dispatch={'false' if reason else 'true'}")
+
+
+def cmd_model_card(args: argparse.Namespace) -> None:
+    model = models.MODELS[args.model]
+    try:
+        checked = card.check(views.ROOT, args.tag, model, args.weights)
         if args.upload:
             print(card.upload(views.ROOT, checked))
         else:
-            print(f"model-card: {card.CARD} is the card of {checked.version}; not uploaded (no --upload)")
+            print(f"model-card: {model.card} is the card of {checked.version}; not uploaded (no --upload)")
     except card.CardError as e:
         raise SystemExit(f"model-card: {e}") from e
 
@@ -452,6 +701,44 @@ def _add_capture(sub: argparse._SubParsersAction) -> None:
                    help="keep the rows an interrupted capture of this part wrote and do the rest")
     s.add_argument("--limit", type=int,
                    help="dry runs only: the first N texts of each set; `score` refuses the work directory")
+    _add_model(s)
+
+
+def _add_model(s: argparse.ArgumentParser) -> None:
+    s.add_argument("--model", choices=tuple(models.MODELS), default=models.FULL.key,
+                   help="full: the model the library pins and fetches; nano: nullpii-nano, from --model-dir")
+    s.add_argument("--model-dir", type=_path,
+                   help="nano only: the directory of the nano model, checked against nano-model.json")
+
+
+def _add_run(sub: argparse._SubParsersAction) -> None:
+    s = sub.add_parser("run")
+    s.add_argument("--frozen", type=_path, required=True)
+    s.add_argument("--work", type=_path, required=True)
+    s.add_argument("--dist", type=_path, required=True, help="the built nullpii (its dist/)")
+    _add_model(s)
+    s.add_argument("--jobs", type=int, default=default_jobs(),
+                   help=f"parts captured at once (default: half the logical CPUs, {default_jobs()} here)")
+    s.add_argument("--threads", type=int,
+                   help="ONNX Runtime threads per part (default: the logical CPUs shared out between the jobs)")
+    s.add_argument("--resume", action="store_true",
+                   help="skip the finished parts and continue the interrupted ones where they stopped")
+    s.add_argument("--limit", type=int, help="dry runs only: the first N texts of each set; captured, never scored")
+
+
+def _add_parity(sub: argparse._SubParsersAction) -> None:
+    s = sub.add_parser("parity")
+    s.add_argument("--frozen", type=_path, required=True)
+    s.add_argument("--work", type=_path, required=True, help="a new directory")
+    s.add_argument("--native", type=_path, required=True, help="the core's dist/ (onnxruntime-node)")
+    s.add_argument("--wasm", type=_path, required=True,
+                   help="the Forge runtime's dist (packages/atlassian-forge/scripts/bench-dist.mjs's out)")
+    s.add_argument("--model-dir", type=_path, required=True,
+                   help="the directory of the nano model, checked against nano-model.json")
+    s.add_argument("--preset", choices=settings.PRESETS, default=DEFAULT_PRESET)
+    s.add_argument("--limit", type=int, default=parity.DEFAULT_LIMIT, help="the first N texts of each set")
+    s.add_argument("--out", type=_path, default=parity.PARITY,
+                   help="where the counts go (default: published-bench/nano/parity.json, which METHOD renders)")
 
 
 def _add_compare(sub: argparse._SubParsersAction) -> None:
@@ -466,6 +753,8 @@ def _add_compare(sub: argparse._SubParsersAction) -> None:
     s.add_argument("--published-names", action="store_true",
                    help="the reference is `reference`'s, in the published run's row names (a first compare): like for like, the core regime listed as dropped")
     s.add_argument("--report", type=_path)
+    s.add_argument("--model", choices=tuple(models.MODELS), default=models.FULL.key,
+                   help="nano: against published-bench/nano/ (everything new while it holds no run)")
 
 
 def _add_propose(sub: argparse._SubParsersAction) -> None:
@@ -493,6 +782,8 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--frozen", type=_path, required=True)
     s.add_argument("--work", type=_path, required=True)
     _add_capture(sub)
+    _add_run(sub)
+    _add_parity(sub)
     s = sub.add_parser("score")
     s.add_argument("--frozen", type=_path, required=True)
     s.add_argument("--work", type=_path, required=True)
@@ -507,27 +798,53 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--run", type=_path, required=True,
                    help="a run's out, a reference (its REFERENCE.json) or published-bench itself")
     s.add_argument("--check", action="store_true", help="write nothing; exit 5 listing what differs")
+    s.add_argument("--model", choices=tuple(models.MODELS), default=models.FULL.key,
+                   help="nano: lay a nano run out in published-bench/nano/ and render only the nano regions")
     _add_propose(sub)
     s = sub.add_parser("measured-differs")
     s.add_argument("--run", type=_path, required=True, help="a run's out (its MEASURED.json)")
+    s.add_argument("--model", choices=tuple(models.MODELS), default=models.FULL.key,
+                   help="nano: against published-bench/nano/")
+    sub.add_parser("plan")
+    s = sub.add_parser("nano-covered")
+    s.add_argument("--prs", type=_path, required=True, help="the open nano numbers PRs, as JSON (bench.yml's plan job)")
+    s.add_argument("--runs", type=_path, required=True, help="the queued or running nano runs, as JSON")
     s = sub.add_parser("model-card")
     s.add_argument("--tag", required=True, help="the release tag, vX.Y.Z")
-    s.add_argument("--upload", action="store_true", help=f"upload it to {card.MODEL_REPO} (token: {card.TOKEN_ENV})")
+    s.add_argument("--model", choices=tuple(models.MODELS), default=models.FULL.key)
+    s.add_argument("--weights", type=_path, help="nano: the built model directory, checked and uploaded with the card")
+    s.add_argument("--upload", action="store_true",
+                   help=", ".join(f"{m.key}: upload it to {m.repo} (token: {m.token_env})" for m in models.MODELS.values()))
     s = sub.add_parser("latency-run")
     s.add_argument("--harness", type=_path, required=True, help="a file `harness.mjs latency --out` wrote")
     return p
 
 
 COMMANDS = {
-    "fetch": cmd_fetch, "reproduce": cmd_reproduce, "capture": cmd_capture,
+    "fetch": cmd_fetch, "reproduce": cmd_reproduce, "capture": cmd_capture, "run": cmd_run, "parity": cmd_parity, "plan": cmd_plan,
+    "nano-covered": cmd_nano_covered,
     "score": cmd_score, "reference": cmd_reference, "compare": cmd_compare, "render": cmd_render,
     "propose": cmd_propose, "measured-differs": cmd_measured_differs, "model-card": cmd_model_card,
     "latency-run": cmd_latency_run,
 }
 
 
+# The frozen inputs hold real secrets, and a work directory the texts:
+# neither may be where git could pick it up.
+PRIVATE_PATHS = ("frozen", "work")
+
+
+def _refuse_private_paths_in_the_tree(args: argparse.Namespace) -> None:
+    for name in PRIVATE_PATHS:
+        path = getattr(args, name, None)
+        if path is not None and _inside(path, views.ROOT):
+            raise SystemExit(f"{args.command}: --{name} {path} is inside the repository ({views.ROOT}): the frozen"
+                             " inputs and the texts must stay out of git; give a directory outside it")
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
+    _refuse_private_paths_in_the_tree(args)
     return COMMANDS[args.command](args) or 0
 
 

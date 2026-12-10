@@ -1,0 +1,38 @@
+name: build nullpii-nano
+description: >-
+  Builds nullpii-nano from the inputs packages/atlassian-forge/nano-model.json
+  pins (downloaded at their pinned revisions and checked by SHA-256; all
+  public, no token), fails unless shrink_model.py builds exactly the files it
+  pins, and uploads them as an artifact. Used by release.yml (the files it
+  publishes and deploys) and bench.yml (the files it measures), so both build
+  the model the same way.
+
+inputs:
+  artifact:
+    description: The name of the artifact the built files are uploaded as.
+    default: nano-model
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: '3.12'
+    - name: Install the model build's locked dependencies
+      shell: bash
+      run: python -m pip install --require-hashes --only-binary ':all:' -r packages/atlassian-forge/requirements-shrink.txt
+    - name: Fetch the pinned inputs and build the pinned files
+      shell: bash
+      working-directory: packages/atlassian-forge
+      env:
+        HF_HUB_DISABLE_TELEMETRY: '1'
+        HF_HUB_DISABLE_PROGRESS_BARS: '1'
+      run: |
+        read -r model nemotron wikitext < <(python -I scripts/fetch_shrink_inputs.py "$RUNNER_TEMP/shrink-inputs")
+        python -I scripts/shrink_model.py "$model" "$nemotron" "$wikitext" "$RUNNER_TEMP/nano"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.artifact }}
+        path: ${{ runner.temp }}/nano/
+        if-no-files-found: error
+        retention-days: 7

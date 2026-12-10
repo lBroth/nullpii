@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Builds the directory Forge uploads (manual packaging); run it before `forge deploy`.
 //   node scripts/package.mjs <model dir> [out dir, default: out]
+// The model dir must hold the files nano-model.json pins, each byte for byte.
 
 import {
   cpSync,
@@ -14,8 +15,9 @@ import {
 } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { build } from 'esbuild';
+import { checkModelDir, pinnedFiles } from './nano-pins.mjs';
 
-const MODEL_FILES = ['model.onnx', 'tokenizer.json', 'tokenizer_config.json', 'gliner_config.json'];
+const MODEL_FILES = Object.keys(pinnedFiles());
 const WASM_FILES = ['ort-wasm-simd-threaded.wasm', 'ort-wasm-simd-threaded.mjs'];
 /** Forge's app size limit, in MB. */
 const APP_LIMIT_MB = 100;
@@ -27,6 +29,8 @@ if (modelDir === undefined) {
   console.error('usage: package.mjs <model dir> [out dir]');
   process.exit(2);
 }
+// Before anything is written: a model that is not the pinned one is never packaged.
+checkModelDir(modelDir);
 const out = resolve(outArg);
 const coreVersion = JSON.parse(readFileSync(resolve('../../package.json'), 'utf8')).version;
 

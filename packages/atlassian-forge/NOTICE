@@ -7,8 +7,8 @@ and of ONNX Runtime's own third-party components, are in
 THIRD_PARTY_LICENSES.txt.
 
 Model (model/): derived from the lBroth/nullpii weights (Apache-2.0),
-vocabulary cut to 43,000 pieces and weights quantised to 4 bits by
-scripts/shrink_model.py. Those weights are a fine-tune of
+vocabulary cut and weights quantised by scripts/shrink_model.py, with
+the settings in nano-model.json. Those weights are a fine-tune of
 urchade/gliner_multi_pii-v1 (GLiNER, Apache-2.0, Urchade Zaratiana),
 itself built on microsoft/mdeberta-v3-base, Copyright (c) Microsoft
 Corporation, under the MIT License:

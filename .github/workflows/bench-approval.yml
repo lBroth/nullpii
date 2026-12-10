@@ -7,7 +7,8 @@ name: bench approval
 # what it publishes, as the API reports them, never from the event: a head
 # with numbers bench.yml found worse stays red until the repository
 # owner's `bench-accept-worse` label is on one of its PRs; a numbers branch
-# (bench/run-<run id> of this repository) bench.yml did not measure stays
+# (bench/run-<run id> or bench/nano-run-<run id> of this repository)
+# bench.yml did not measure stays
 # red; a PR that edits packages/eval/published-bench/ by hand stays red
 # until the owner's `bench-accept-manual` label is on it. Every other PR
 # is green.

@@ -177,6 +177,8 @@ class Bench:
     o: compare.Outputs
     names: str
     measured: dict
+    # nullpii-nano's run, for the nano regions (`nano.py`), when rendering.
+    nano: Bench | None = None
 
     @property
     def version(self) -> str:

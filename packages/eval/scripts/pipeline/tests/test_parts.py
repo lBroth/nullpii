@@ -72,7 +72,7 @@ def test_a_shard_reads_and_names_itself():
 
 # Putting the parts together -------------------------------------------------------
 
-MEASURED = {"nullpii": "0.5.4", "model": "lBroth/nullpii@" + "5" * 40, "cpu": "CPU A"}
+MEASURED = {"nullpii": "0.5.4", "model": "lBroth/nullpii@" + "5" * 40, "commit": "c" * 40, "cpu": "CPU A"}
 
 
 def _part(root: Path, group: str, preset: str, shard: Shard, files: dict[str, list[dict]],
@@ -107,8 +107,8 @@ def test_the_parts_of_a_group_are_put_together_in_order(tmp_path):
     _two_shards(tmp_path / "parts", second_measured={**MEASURED, "cpu": "CPU B"})
     assembled = parts.assemble(tmp_path / "parts", _targets(tmp_path))
     assert assembled.captures == [("r3", "default")]
-    assert assembled.measured == {"nullpii": "0.5.4", "model": MEASURED["model"], "backend": "cpu",
-                                  "cpus": ["CPU A", "CPU B"]}
+    assert assembled.measured == {"nullpii": "0.5.4", "model": MEASURED["model"], "commit": MEASURED["commit"],
+                                  "backend": "cpu", "cpus": ["CPU A", "CPU B"]}
     rows = [json.loads(r) for r in (tmp_path / "run" / "checkpoints" / CK).read_text().splitlines()]
     assert [r["idx"] for r in rows] == [0, 1, 2]
     # Again: the same outputs.
@@ -149,7 +149,7 @@ def test_parts_of_different_splits_or_texts_are_refused(tmp_path):
         parts.assemble(root, _targets(tmp_path))
 
 
-@pytest.mark.parametrize("other", [{"nullpii": "0.5.5"}, {"model": "lBroth/nullpii@" + "6" * 40}])
+@pytest.mark.parametrize("other", [{"nullpii": "0.5.5"}, {"model": "lBroth/nullpii@" + "6" * 40}, {"commit": "d" * 40}])
 def test_parts_of_different_builds_are_never_put_together(tmp_path, other):
     _two_shards(tmp_path / "parts", second_measured={**MEASURED, **other})
     with pytest.raises(PartError, match="2 different builds"):
@@ -173,7 +173,7 @@ def test_a_part_naming_a_set_that_is_not_the_benchmarks_is_refused(tmp_path):
 def test_what_a_part_measured_is_its_version_model_and_cpu(tmp_path):
     part = tmp_path / "r3-default-1-of-1"
     part.mkdir()
-    with pytest.raises(PartError, match="nullpii, model, cpu"):
+    with pytest.raises(PartError, match="nullpii, model, commit, cpu"):
         parts.write_marker(part, "r3", "default", parts.WHOLE, {}, {}, None, {"nullpii": "0.5.4"})
 
 

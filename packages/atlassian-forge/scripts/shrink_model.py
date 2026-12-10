@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Builds the small model the Jira app ships, from the nullpii 0.5 weights: the vocabulary cut
-from 250,000 pieces to 43,000 and the weights quantised to 4 bits, 1.2 GB down to about 82 MB.
+"""Builds the small model the Jira app ships, from the nullpii 0.5 weights: a smaller vocabulary
+and quantised weights, as nano-model.json's `build` sets them (pieces kept, bits, block size).
 
   python scripts/shrink_model.py <nullpii model dir> <Nemotron-PII train parquet> <wiki.train.raw> <out dir>
 
@@ -8,12 +8,11 @@ The pieces kept, in this order:
   1. the specials and the pieces of nullpii's label prompts, which must stay exact;
   2. every single character that is a symbol, punctuation or digit, a letter of a European
      script, or found in the corpus;
-  3. the 16,000 pieces most frequent in the corpus: the Nemotron-PII train split (the model's
+  3. the `corpus_top` pieces most frequent in the corpus: the Nemotron-PII train split (the model's
      own training data) and WikiText-2 (English Wikipedia);
   4. the rest by the tokenizer's own unigram score, European scripts only.
 """
 import collections
-import hashlib
 import json
 import re
 import shutil
@@ -29,24 +28,23 @@ from onnx import numpy_helper
 from onnxruntime.quantization.matmul_nbits_quantizer import DefaultWeightOnlyQuantConfig, MatMulNBitsQuantizer
 from tokenizers import Tokenizer
 
-# The nullpii 0.5 files, as pinned in src/defaults.ts.
-SOURCE_SHA256 = {
-    "model.onnx": "58b6d795693fc3e79f465134a8e5acd4fa58799c6d614f1b795df24d4253313a",
-    "tokenizer.json": "c5b8041501fcdee792b9b112dd592861f04391a24633a73fd9f05aaaf6e8eff1",
-    "tokenizer_config.json": "c12b7b3bab6cd638f70b203daf1438bf7fedbeab4728a1e155728af9a5a55687",
-    "gliner_config.json": "dec8f0f8a2d78af7d7c5553cf7144abc9bf06774170d9ebca6b831db6e542790",
-}
-NEMOTRON_SHA256 = "9cb1a88c339ab84ddbc35ccdde4f6bb713300f5585881f9e02b8db1e0dfdbece"
-WIKITEXT_SHA256 = "6707892fa3788b5ab9ed78ab5ff37d9fe825f6011a2ad4fcd6a6d467f0e7da57"
-VOCAB_SIZE = 43_000
-CORPUS_TOP = 16_000
+# Every input's SHA-256 and the files this script must build are the nano model's pins
+# (nano-model.json), which package.mjs and the eval pipeline read too.
+# Run with `python -I`, which leaves this directory off sys.path: the shared helpers are here.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from nano_pins import PINS, read_pins, sha256  # noqa: E402
+
+# What the build keeps and how it quantises: pinned with the files it must produce.
+BUILD = read_pins()["build"]
+VOCAB_SIZE = BUILD["vocabulary"]
+CORPUS_TOP = BUILD["corpus_top"]
 SPECIALS = [0, 1, 2, 3]
 FIRST_PIECE, ADDED_FIRST = 4, 250_001  # ids from 250,001 on are added tokens
 ADDED_KEPT = [250_101, 250_102, 250_103, 250_104]
 CLASS_TOKEN_CONSTANT = "/core/Constant_2_output_0"
 CHUNK_CHARS = 4_000
 BATCH = 2_000
-QUANT_BITS, QUANT_BLOCK = 4, 64
+QUANT_BITS, QUANT_BLOCK = BUILD["bits"], BUILD["block"]
 QUANT_ACCURACY_LEVEL = 0  # unset: the runtime picks the compute type
 WORD_START = "\u2581"
 OUT_DIR_MODE = 0o755  # mkdtemp makes it 0700
@@ -175,9 +173,25 @@ def quantise(m: onnx.ModelProto) -> onnx.ModelProto:
 
 
 def check(path: Path, expected: str) -> None:
-    with path.open("rb") as f:
-        if hashlib.file_digest(f, "sha256").hexdigest() != expected:
-            sys.exit(f"{path}: SHA-256 is not {expected[:8]}…, wrong file")
+    if sha256(path) != expected:
+        sys.exit(f"{path}: SHA-256 is not {expected[:8]}…, wrong file")
+
+
+def check_inputs(inputs: dict, src: Path, nemotron: Path, wikitext: Path) -> None:
+    for name, expected in inputs["model"]["files"].items():
+        check(src / name, expected)
+    check(nemotron, inputs["nemotron"]["sha256"])
+    check(wikitext, inputs["wikitext"]["member_sha256"])
+
+
+def check_outputs(out: Path, pinned: dict) -> None:
+    """Fails naming each file built that is not the pinned one: a build on another platform, or a
+    change of recipe, which must pin its files in nano-model.json first."""
+    built = {name: (sha256(out / name), (out / name).stat().st_size) for name in pinned}
+    wrong = [f"  {name}: {built[name][0]} ({built[name][1]:,} bytes)" for name, pin in pinned.items()
+             if built[name] != (pin["sha256"], pin["bytes"])]
+    if wrong:
+        sys.exit(f"{out}: these files are not the ones {PINS.name} pins:\n" + "\n".join(wrong))
 
 
 def main() -> None:
@@ -186,10 +200,8 @@ def main() -> None:
     src, nemotron, wikitext, out = (Path(p) for p in sys.argv[1:])
     if out.exists():
         sys.exit(f"{out} exists; give a new directory")
-    for name, expected in SOURCE_SHA256.items():
-        check(src / name, expected)
-    check(nemotron, NEMOTRON_SHA256)
-    check(wikitext, WIKITEXT_SHA256)
+    pins = read_pins()
+    check_inputs(pins["inputs"], src, nemotron, wikitext)
     tok = Tokenizer.from_file(str(src / "tokenizer.json"))
     tok.no_padding()
     keep = pick_pieces(read_json(src / "tokenizer.json")["model"]["vocab"], tok, read_corpus(nemotron, wikitext))
@@ -211,6 +223,8 @@ def main() -> None:
     partial.chmod(OUT_DIR_MODE)
     partial.rename(out)
     print(f"{out}: {len(keep)} pieces, model.onnx {(out / 'model.onnx').stat().st_size / 1e6:.1f} MB")
+    check_outputs(out, pins["files"])
+    print(f"{out}: every file is the one {PINS.name} pins")
 
 
 if __name__ == "__main__":

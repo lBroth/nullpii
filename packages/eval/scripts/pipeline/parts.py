@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import re
 from collections import Counter
 from dataclasses import dataclass
@@ -39,6 +40,10 @@ ROUNDTRIP_GROUP = "roundtrip"
 TEXT_GROUPS = (*CHECKPOINT_GROUPS, PIIMB_GROUP, ROUNDTRIP_GROUP)
 ROUNDTRIP_FILE = "roundtrip.json"
 SHARD_PATTERN = re.compile(r"([1-9][0-9]*)/([1-9][0-9]*)")
+# How many shards each group is cut into: bench.yml's capture matrix
+# (a test checks the two agree), and `run`'s parts, so a local run's parts
+# are the CI's, shard for shard. About 5M characters each.
+CI_SHARDS = {"ab1": 4, "r3": 8, "piimb": 3, ROUNDTRIP_GROUP: 4}
 
 
 class PartError(Exception):
@@ -110,7 +115,7 @@ def select(full: Path, out: Path, shard: Shard, limit: int | None = None) -> tup
         before += n
     rows: Counter[str] = Counter()
     out.parent.mkdir(parents=True, exist_ok=True)
-    partial = out.with_name(f"{out.name}.{os.getpid()}.partial")
+    partial = out.with_name(f"{out.name}.{os.getpid()}.{threading.get_ident()}.partial")
     seen.clear()
     position = 0
     with partial.open("w", encoding="utf-8") as f:
@@ -181,7 +186,7 @@ def check_set_names(names: object, where: str) -> None:
         raise PartError(f"{where}: {len(unknown)} set names that are not the benchmark's")
 
 
-MEASURED_FIELDS = ("nullpii", "model", "cpu")
+MEASURED_FIELDS = ("nullpii", "model", "commit", "cpu")
 
 
 def write_marker(part: Path, group: str, preset: str, shard: Shard, rows: dict[str, int],
@@ -259,7 +264,7 @@ def _concat(sources: list[Path], target: Path, keyed_by_set: bool) -> None:
         raise PartError(f"{target} is a link, not an output of the parts: remove it")
     seen: set[tuple[str, int]] = set()
     target.parent.mkdir(parents=True, exist_ok=True)
-    partial = target.with_name(f"{target.name}.{os.getpid()}.partial")
+    partial = target.with_name(f"{target.name}.{os.getpid()}.{threading.get_ident()}.partial")
     with partial.open("w", encoding="utf-8") as out:
         for source in sources:
             for line, row in _rows(source):
@@ -306,13 +311,13 @@ class Assembled:
 
 
 def _measured(parts: list[Part]) -> dict:
-    builds = {(p.measured["nullpii"], p.measured["model"]) for p in parts}
+    builds = {(p.measured["nullpii"], p.measured["model"], p.measured["commit"]) for p in parts}
     if len(builds) > 1:
-        raise PartError(f"the parts measured {len(builds)} different builds (nullpii version and model)")
+        raise PartError(f"the parts measured {len(builds)} different builds (nullpii version, model and commit)")
     if not builds:
         return {}
-    (nullpii, model), = builds
-    return {"nullpii": nullpii, "model": model, "backend": settings.CAPTURE_BACKEND,
+    (nullpii, model, commit), = builds
+    return {"nullpii": nullpii, "model": model, "commit": commit, "backend": settings.CAPTURE_BACKEND,
             "cpus": sorted({p.measured["cpu"] for p in parts})}
 
 

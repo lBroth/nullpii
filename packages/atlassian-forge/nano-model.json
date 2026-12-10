@@ -1,0 +1,53 @@
+{
+  "repo": "lBroth/nullpii-nano",
+  "build": {
+    "vocabulary": 43000,
+    "corpus_top": 16000,
+    "bits": 4,
+    "block": 64
+  },
+  "files": {
+    "model.onnx": {
+      "bytes": 81621796,
+      "sha256": "e81a061464426cf90f4232bcec8e2daf9cca015295b4e4bcab70d95c95074c45"
+    },
+    "tokenizer.json": {
+      "bytes": 1414393,
+      "sha256": "0108c81deb7dd17476f186e218f521d4245ca80c047e31bb8d060cb5ec8a47d1"
+    },
+    "tokenizer_config.json": {
+      "bytes": 483,
+      "sha256": "1c0b8b5c180b8f0ec8ab3193b810faee0dfb7d612d7a95639d72fcea8c3ecc4e"
+    },
+    "gliner_config.json": {
+      "bytes": 1925,
+      "sha256": "560ea19c0ac89bae44f6a4cedd386de291ccfa00786d6b74346406f2ab7f8802"
+    }
+  },
+  "inputs": {
+    "model": {
+      "repo": "lBroth/nullpii",
+      "revision": "5dd3c7991483c3b1bccb68beba53890d24cbd2d3",
+      "files": {
+        "model.onnx": "58b6d795693fc3e79f465134a8e5acd4fa58799c6d614f1b795df24d4253313a",
+        "tokenizer.json": "c5b8041501fcdee792b9b112dd592861f04391a24633a73fd9f05aaaf6e8eff1",
+        "tokenizer_config.json": "c12b7b3bab6cd638f70b203daf1438bf7fedbeab4728a1e155728af9a5a55687",
+        "gliner_config.json": "dec8f0f8a2d78af7d7c5553cf7144abc9bf06774170d9ebca6b831db6e542790"
+      }
+    },
+    "nemotron": {
+      "repo": "nvidia/Nemotron-PII",
+      "revision": "b70ffaf5ff39e079776134c5bf4381f00a9fd1ed",
+      "file": "data/train-00000-of-00001.parquet",
+      "sha256": "9cb1a88c339ab84ddbc35ccdde4f6bb713300f5585881f9e02b8db1e0dfdbece"
+    },
+    "wikitext": {
+      "repo": "ggml-org/ci",
+      "revision": "927b3642933080f1b0e811e2f916e14c292992f9",
+      "file": "wikitext-2-raw-v1.zip",
+      "sha256": "ef7edb566e3e2b2d31b29c1fdb0c89a4cc683597484c3dc2517919c615435a11",
+      "member": "wikitext-2-raw/wiki.train.raw",
+      "member_sha256": "6707892fa3788b5ab9ed78ab5ff37d9fe825f6011a2ad4fcd6a6d467f0e7da57"
+    }
+  }
+}

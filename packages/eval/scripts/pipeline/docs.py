@@ -15,8 +15,8 @@ from collections.abc import Callable
 from pipeline import blocks_ab1 as ab1
 from pipeline import blocks_latency as lat
 from pipeline import blocks_r3 as r3
-from pipeline import latency, views
-from pipeline.prose import pct
+from pipeline import compare, latency, models, nano, parity, views
+from pipeline.prose import f3, number, pct
 
 Block = Callable[[views.Bench], str]
 
@@ -24,6 +24,7 @@ Block = Callable[[views.Bench], str]
 README = "README.md"
 METHOD = "packages/eval/METHOD.md"
 MODEL_CARD = "MODEL_CARD.md"
+MODEL_CARD_NANO = "MODEL_CARD_NANO.md"
 FIGURES = "assets/readme"
 RAW = "https://raw.githubusercontent.com/lBroth/nullpii/main/assets/readme/"
 ALT_LISTED = 5
@@ -300,6 +301,123 @@ def card_limits(b: views.Bench) -> str:
             " (AB-1). Do not make it your only privacy control.\n" + CARD_LIMITS)
 
 
+# nullpii-nano -------------------------------------------------------------------
+# Its own run (`nano.py`), which every render reads (`b.nano`) whatever
+# outputs it renders, next to the full model's rows.
+
+NANO_LINK = "[`lBroth/nullpii-nano`](https://huggingface.co/lBroth/nullpii-nano)"
+NANO_ROWS = (
+    "Agent traffic (AB-1 A): lets through / keeps readable",
+    "Agent traffic on CredData (B1) / GitHub issues (B2): lets through",
+    "Documents (R3), macro char-F2 over five held-out sets: agent default / every category masked",
+    "English documents (R3), macro char-F2: agent default / every category masked",
+    "PIIMB, average F2: agent default / every category masked",
+    "Mask and restore (AB-1): documents back exactly",
+)
+
+
+def _nano_column(b: views.Bench) -> list[str]:
+    """One value per row of NANO_ROWS, from a set of outputs."""
+    a, b1, b2 = (ab1.standing(b, k) for k in (ab1.A, ab1.B1, ab1.B2))
+    rt = b.file(compare.ROUNDTRIP_FILE)
+    return [
+        f"{pct(a.me['leak_rate'])} / {pct(a.me['keep_rate'])}",
+        f"{pct(b1.me['leak_rate'])} / {pct(b2.me['leak_rate'])}",
+        " / ".join(f3(row.f2) for row in b.r3_nullpii(views.R3_MAIN)),
+        " / ".join(f3(row.f2) for row in b.r3_nullpii(views.R3_EN)),
+        " / ".join(f3(report["avg_f2"]) for report in b.piimb().values()),
+        f"{rt['docs'] - rt['roundtrip_failures']:,} of {rt['docs']:,}",
+    ]
+
+
+def nano_build() -> str:
+    """What nullpii-nano is, from nano-model.json: never written by hand."""
+    nb = models.nano_build(views.ROOT)
+    return (f"{NANO_LINK} keeps {nb.vocabulary:,} vocabulary pieces and quantises the weights to {nb.bits} bits:"
+            f" its {number(nb.files)} files are {nb.megabytes} MB.")
+
+
+def nano_table(b: views.Bench) -> str:
+    """What nullpii-nano is, then the full model's and its numbers side by
+    side, or that it was not measured."""
+    n = b.nano
+    if n is None:
+        return f"{nano_build()} {nano.NOT_MEASURED}"
+    lines = [
+        f"{nano_build()} Measured on the same sets, on the CPU ({', '.join(n.measured.get('cpus', []))}), by a run"
+        " of the benchmark pipeline:",
+        "",
+        f"| What | nullpii {b.version} | nullpii-nano, nullpii {n.version} |",
+        "|---|---|---|",
+    ]
+    lines += [f"| {what} | {full} | {small} |" for what, full, small in zip(NANO_ROWS, _nano_column(b), _nano_column(n))]
+    return "\n".join(lines)
+
+
+def method_nano(b: views.Bench) -> str:
+    n = b.nano
+    if n is None:
+        return nano_table(b)
+    return (nano_table(b) + f"\n\nThe run measured `{n.measured['model']}` (the SHA-256 of nano-model.json's pinned"
+            f" files, `models.py`) with nullpii {n.measured['nullpii']}; its outputs are in"
+            " [`published-bench/nano/`](https://github.com/lBroth/nullpii/blob/main/packages/eval/published-bench/nano).")
+
+
+def method_parity(b: views.Bench) -> str:
+    """The Forge runtime against the native one (`parity.py`), or that the
+    check was not run."""
+    record = parity.load(views.ROOT)
+    if record is None:
+        return ("The check that the Forge runtime finds the same spans as the native one (`bench_pipeline.py parity`)"
+                " has not been run on this build of nullpii-nano yet.")
+    t = parity.totals(record["sets"])
+    lines = [
+        f"The Jira app runs nullpii-nano on onnxruntime-web (WebAssembly), the benchmark on the native onnxruntime-node."
+        f" On the first {record['limit']} texts of each AB-1 and R3 set, {r3.CONFIG_WORDS[record['preset']]}, the two"
+        f" found the same spans (start, end and label) in {t['identical']:,} of {t['texts']:,} texts;"
+        f" {t['only_native']:,} spans were found only natively and {t['only_wasm']:,} only on WebAssembly"
+        f" (nullpii {record['nullpii']}, {record['cpu']}).",
+        "",
+        "| Set | Texts | Same spans | Spans, native / WebAssembly |",
+        "|---|---|---|---|",
+    ]
+    lines += [f"| {name} | {c['texts']:,} | {c['identical']:,} | {c['spans_native']:,} / {c['spans_wasm']:,} |"
+              for name, c in record["sets"].items()]
+    return "\n".join(lines)
+
+
+def card_nano(b: views.Bench) -> str:
+    nb = models.nano_build(views.ROOT)
+    head = (f"{NANO_LINK} is a copy of this model with {nb.bits}-bit weights and a {nb.vocabulary:,}-piece vocabulary,"
+            f" {nb.megabytes} MB, for hosts where this model is too large.")
+    n = b.nano
+    if n is None:
+        return f"{head} {nano.NOT_MEASURED}"
+    a, full = ab1.standing(n, ab1.A), ab1.standing(b, ab1.A)
+    small = {row.nullpii: row.f2 for row in n.r3_nullpii(views.R3_MAIN)}
+    large = {row.nullpii: row.f2 for row in b.r3_nullpii(views.R3_MAIN)}
+    return (f"{head} On coding-agent traffic it lets {pct(a.me['leak_rate'])} through (this model"
+            f" {pct(full.me['leak_rate'])}) and keeps {pct(a.me['keep_rate'])} readable ({pct(full.me['keep_rate'])});"
+            f" on documents, {r3.config_words(b.headline)}, its macro char-F2 is {f3(small[b.headline])}"
+            f" ({f3(large[b.headline])}).")
+
+
+def card_changed(b: views.Bench) -> str:
+    """The nano card's bullet on how it differs from the full model."""
+    nb = models.nano_build(views.ROOT)
+    return (f"- **What changed:** the vocabulary is cut to {nb.vocabulary:,} pieces ({nb.corpus_top:,} of them chosen as the"
+            f" most frequent in the corpus below), and the weights are quantised to {nb.bits} bits (ONNX Runtime's"
+            f" `MatMulNBits`, blocks of {nb.block}). Its {number(nb.files)} files are {nb.megabytes} MB.")
+
+
+def nano_card(block: Block) -> Block:
+    """`block` rendered from nullpii-nano's run, for its own card; a bullet
+    saying it was not measured while there is none."""
+    def rendered(b: views.Bench) -> str:
+        return f"- {nano.NOT_MEASURED}" if b.nano is None else block(b.nano)
+    return rendered
+
+
 # The registry ---------------------------------------------------------------------
 
 BLOCKS: dict = {
@@ -319,6 +437,7 @@ BLOCKS: dict = {
         "fig-latency": fig_latency,
         "latency-intro": readme_latency_intro,
         "latency": readme_latency,
+        "nano": nano_table,
         "doesnt-do": readme_doesnt_do,
     },
     METHOD: {
@@ -345,11 +464,28 @@ BLOCKS: dict = {
         "r3-sensitivity": r3.sensitivity,
         "piimb": method_piimb,
         "latency-method": method_latency,
+        "nano": method_nano,
+        "nano-parity": method_parity,
         "limits": method_limits,
     },
     MODEL_CARD: {
         "card-ab1": card_ab1,
         "card-r3": card_r3,
         "card-limits": card_limits,
+        "card-nano": card_nano,
     },
+    MODEL_CARD_NANO: {
+        "card-changed": card_changed,
+        "card-ab1": nano_card(card_ab1),
+        "card-r3": nano_card(card_r3),
+        "card-limits": nano_card(card_limits),
+    },
+}
+
+# The regions `render --model nano` writes: those that read nullpii-nano's run.
+NANO_REGIONS = {
+    README: ("nano",),
+    METHOD: ("nano", "nano-parity"),
+    MODEL_CARD: ("card-nano",),
+    MODEL_CARD_NANO: ("card-ab1", "card-r3", "card-limits"),
 }

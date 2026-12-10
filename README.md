@@ -317,6 +317,14 @@ nullpii is shown in the configurations it is published in: agent default (0.754)
 
 </details>
 
+### nullpii-nano
+
+The [Jira app](https://github.com/lBroth/nullpii/tree/main/packages/atlassian-forge) runs nullpii-nano, a copy of the model with a smaller vocabulary and quantised weights, small enough for Forge's 100 MB limit. It is measured on the same sets, on minor releases.
+
+<!-- nano:begin -->
+[`lBroth/nullpii-nano`](https://huggingface.co/lBroth/nullpii-nano) keeps 43,000 vocabulary pieces and quantises the weights to 4 bits: its four files are 83 MB. This build of nullpii-nano has not been measured by the benchmark pipeline yet.
+<!-- nano:end -->
+
 ### Latency
 
 <!-- fig-latency:begin -->

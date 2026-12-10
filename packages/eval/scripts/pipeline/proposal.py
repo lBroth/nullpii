@@ -13,7 +13,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from pipeline import compare, docs, settings, views
+from pipeline import compare, docs, nano, settings, views
 
 PUBLISHED_PREFIX = f"{settings.PUBLISHED.relative_to(views.ROOT).as_posix()}/"
 FIGURE_SUFFIX = ".svg"
@@ -85,6 +85,10 @@ class Run:
     measured: dict
 
     @property
+    def nano(self) -> bool:
+        return nano.is_nano(self.measured)
+
+    @property
     def worse(self) -> bool:
         return self.compare_exit == compare.EXIT_WORSE
 
@@ -100,7 +104,8 @@ def title(run: Run) -> str:
         what = f"nothing moved; measured nullpii {run.measured['nullpii']}"
     else:
         what = "numbers moved"
-    return f"chore(bench): CPU re-measurement of {run.commit[:12]} ({what})"
+    measurement = "nullpii-nano CPU measurement" if run.nano else "CPU re-measurement"
+    return f"chore(bench): {measurement} of {run.commit[:12]} ({what})"
 
 
 def _cut(report: str) -> tuple[str, bool]:
@@ -136,11 +141,8 @@ def _changed_summary(changed: list[str]) -> str:
     return f"{published} files of `{PUBLISHED_PREFIX}`" + (f", and {listed}" if rest else "")
 
 
-def body(run: Run, report: str, changed: list[str]) -> str:
-    """The PR body: what was measured and on what, the verdict, and
-    compare's report."""
-    shown, cut = _cut(report)
-    lines = [
+def _full_head(run: Run) -> list[str]:
+    return [
         f"Opened by [bench.yml]({run.run_url}) after a change on `main` that nullpii's numbers depend on. Only"
         " nullpii was run again; every other tool's rows are scored from its frozen predictions of the published"
         " run.",
@@ -148,6 +150,26 @@ def body(run: Run, report: str, changed: list[str]) -> str:
         f"- **CPU re-measurement**: {run.runner}, ONNX Runtime on the CPU ({_cpus(run.measured)}). The published"
         f" {views.PUBLISHED_VERSION} run measured nullpii on CUDA; its CUDA and CPU outputs agreed on all but a few"
         f" documents in a thousand: {CUDA_CPU_AGREEMENT}, release build and fp32 on both (METHOD.md, Results).",
+    ]
+
+
+def _nano_head(run: Run) -> list[str]:
+    return [
+        f"Opened by [bench.yml]({run.run_url}), which measures nullpii-nano when `nano-model.json` changes or"
+        " nullpii's minor version does. Only nullpii-nano was run; every other tool's rows are scored from its frozen"
+        " predictions of the published run. Its outputs go to `published-bench/nano/`, with the check of the Forge"
+        " runtime against the native one (`parity.json`).",
+        "",
+        f"- **CPU measurement**: {run.runner}, the native ONNX Runtime for Node.js on the CPU"
+        f" ({_cpus(run.measured)}).",
+    ]
+
+
+def body(run: Run, report: str, changed: list[str]) -> str:
+    """The PR body: what was measured and on what, the verdict, and
+    compare's report."""
+    shown, cut = _cut(report)
+    lines = [*(_nano_head(run) if run.nano else _full_head(run)),
         f"- **Commit measured**: `{run.commit}`, nullpii {run.measured['nullpii']}",
         f"- **Frozen inputs**: `{settings.FROZEN_REPO}@{settings.FROZEN_REVISION}` (manifest SHA-256"
         f" `{settings.FROZEN_MANIFEST_SHA256}`)",

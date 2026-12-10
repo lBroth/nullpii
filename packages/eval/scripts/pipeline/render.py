@@ -16,16 +16,22 @@ marked region and each figure that differs from what the outputs give.
 what `published-bench/` holds, with no frozen input. A claim the outputs
 no longer support is reworded by its block, so it shows up as a
 difference, or refused (`prose.RenderError`) when the block has no
-wording for it."""
+wording for it.
+
+`--model nano` renders nullpii-nano's run instead: it lays it out in
+`published-bench/nano/` and writes only the regions that read it
+(`docs.NANO_REGIONS`), never the full model's outputs, regions or
+figures. Every render reads `published-bench/nano/` for those regions, so
+the docs always say what both hold."""
 from __future__ import annotations
 
 import json
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from pipeline import blocks_ab1, blocks_latency, blocks_r3, compare, docs, latency, settings, views
+from pipeline import blocks_ab1, blocks_latency, blocks_r3, compare, docs, latency, models, nano, settings, views
 from pipeline.prose import RenderError
 
 sys.path.insert(0, str(settings.SCRIPTS))
@@ -49,8 +55,26 @@ class Difference:
         return f"{self.where}: {self.why}"
 
 
-def load(source: Path) -> views.Bench:
-    return views.load(source)
+def load(source: Path, nano_source: Path | None = None) -> views.Bench:
+    """The outputs in `source`, with nullpii-nano's run for the nano
+    regions: `published-bench/nano/`'s, or the one in `nano_source`."""
+    return replace(views.load(source), nano=nano.load(nano_source))
+
+
+def _load_for(source: Path, model: models.Model) -> views.Bench:
+    """What renders the docs when `source` is rendered as `model`'s run:
+    for NANO, the full model's published-bench with `source` as the nano
+    run; for FULL, `source`, which must not be a nano run."""
+    if model is models.NANO:
+        return load(settings.PUBLISHED, nano_source=source)
+    b = load(source)
+    if nano.is_nano(b.measured):
+        raise RenderError(f"--run {source} measured nullpii-nano: render it with --model nano")
+    return b
+
+
+def _run_of(b: views.Bench, model: models.Model) -> views.Bench:
+    return b.nano if model is models.NANO else b
 
 
 # published-bench ---------------------------------------------------------------
@@ -134,11 +158,12 @@ def regions(text: str, path: Path) -> list[str]:
     return found
 
 
-def fill(text: str, path: Path, bodies: dict[str, str]) -> str:
+def fill(text: str, path: Path, bodies: dict[str, str], kept: frozenset[str] = frozenset()) -> str:
     """`text` with each region's body replaced by `bodies[name]`. Every
-    region must have a body, and every body a region."""
+    region must have a body, or be one of `kept` (left as it is), and
+    every body a region."""
     names = regions(text, path)
-    unknown = [n for n in names if n not in bodies]
+    unknown = [n for n in names if n not in bodies and n not in kept]
     missing = [n for n in bodies if n not in names]
     if unknown or missing:
         raise DocError(f"{path}: regions without a renderer: {unknown}; renderers without a region: {missing}")
@@ -148,12 +173,17 @@ def fill(text: str, path: Path, bodies: dict[str, str]) -> str:
     return text
 
 
-def rendered_docs(b: views.Bench, root: Path) -> dict[str, str]:
-    """Each doc of `docs.BLOCKS` (by its path from `root`), rendered."""
+def rendered_docs(b: views.Bench, root: Path, only: dict[str, tuple[str, ...]] | None = None) -> dict[str, str]:
+    """Each doc of `docs.BLOCKS` (by its path from `root`), rendered; with
+    `only`, its docs alone, each with only the regions it names."""
     out = {}
     for rel, blocks in docs.BLOCKS.items():
-        bodies = {name: block(b) for name, block in blocks.items()}
-        out[rel] = fill((root / rel).read_text(encoding="utf-8"), Path(rel), bodies)
+        if only is not None and rel not in only:
+            continue
+        names = tuple(blocks) if only is None else only[rel]
+        bodies = {name: blocks[name](b) for name in names}
+        kept = frozenset(blocks) - frozenset(bodies)
+        out[rel] = fill((root / rel).read_text(encoding="utf-8"), Path(rel), bodies, kept)
     return out
 
 
@@ -189,18 +219,24 @@ def figures(b: views.Bench) -> dict[str, str]:
 
 # The step ---------------------------------------------------------------------------
 
-def _rendered(b: views.Bench, root: Path) -> dict[str, str]:
-    """Every rendered doc and figure, by its path from `root`."""
+def _rendered(b: views.Bench, root: Path, model: models.Model) -> dict[str, str]:
+    """Every rendered doc and figure, by its path from `root`; for NANO,
+    the nano regions alone."""
+    if model is models.NANO:
+        return rendered_docs(b, root, docs.NANO_REGIONS)
     new_docs = rendered_docs(b, root)
     svgs = {f"{docs.FIGURES}/{name}": content for name, content in figures(b).items()}
     return {**new_docs, **svgs}
 
 
-def check(source: Path, published: Path = PUBLISHED_BENCH, root: Path = views.ROOT) -> list[Difference]:
-    """What would change if `source` were rendered; nothing is written."""
-    b = load(source)
-    diffs = published_differences(published_files(source, b), published)
-    for rel, text in _rendered(b, root).items():
+def check(source: Path, published: Path | None = None, root: Path = views.ROOT,
+          model: models.Model = models.FULL) -> list[Difference]:
+    """What would change if `source` were rendered as `model`'s run into
+    `published` (default: the model's own); nothing is written."""
+    published = published or model.published
+    b = _load_for(source, model)
+    diffs = published_differences(published_files(source, _run_of(b, model)), published)
+    for rel, text in _rendered(b, root, model).items():
         path = root / rel
         if rel.endswith(".md"):
             diffs += region_differences(root, rel, text)
@@ -209,17 +245,21 @@ def check(source: Path, published: Path = PUBLISHED_BENCH, root: Path = views.RO
     return diffs
 
 
-def render(source: Path, published: Path = PUBLISHED_BENCH, root: Path = views.ROOT) -> list[Difference]:
-    """Lay `source` out in `published`, then render the docs and figures
-    from `published`. Returns what changed."""
+def render(source: Path, published: Path | None = None, root: Path = views.ROOT,
+           model: models.Model = models.FULL) -> list[Difference]:
+    """Lay `source` out in `published` (default: the model's own), then
+    render the docs and figures from `published` (for NANO, the nano
+    regions alone, from the nano run laid out there). Returns what
+    changed."""
+    published = published or model.published
     same = source.resolve() == published.resolve()
     if not same and published.resolve() in source.resolve().parents:
         raise RenderError(f"--run {source} is inside {published}: give a run's out, a reference or {published} itself")
-    changed = check(source, published, root)
+    changed = check(source, published=published, root=root, model=model)
     # From published-bench itself, every output is read before it is
     # written back, and only the marker can change.
-    write_published(published_files(source, load(source)), published)
-    for rel, text in _rendered(load(published), root).items():
+    write_published(published_files(source, _run_of(_load_for(source, model), model)), published)
+    for rel, text in _rendered(_load_for(published, model), root, model).items():
         path = root / rel
         if not path.is_file() or path.read_text(encoding="utf-8") != text:
             path.parent.mkdir(parents=True, exist_ok=True)

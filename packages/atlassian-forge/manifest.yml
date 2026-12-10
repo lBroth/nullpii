@@ -1,5 +1,5 @@
 # nullpii for Jira: finds personal data and secrets in issues, inside Atlassian,
-# and replaces them in the issue with placeholders.
+# and replaces them in the issue with placeholders, once a Jira admin turns it on.
 # Build the upload directory first: npm run package -- <model dir>
 modules:
   trigger:
@@ -38,16 +38,22 @@ modules:
       render: native
       title: Personal data and secrets
       icon: resource:panel-icon;icon.svg
+  jira:adminPage:
+    - key: settings-page
+      resource: settings
+      resolver:
+        function: settings-fn
+      render: native
+      title: nullpii for Jira
   action:
     - key: masked-issue
       name: Read issue with personal data masked
       function: masked-issue-fn
       actionVerb: GET
       description: |
-        Returns the summary and description of a Jira issue with every person,
-        email, phone number, address, account number, secret and other personal
-        detail replaced by a label such as [PERSON] or [SECRET]. Use it to read
-        an issue without seeing personal data.
+        Returns the summary and description of a Jira issue with the personal
+        data and secrets a Jira admin chose to mask replaced by a label such as
+        [PERSON] or [SECRET]. Use it to read an issue without seeing personal data.
       inputs:
         issueKey:
           title: Issue key
@@ -81,11 +87,15 @@ modules:
       timeoutSeconds: 900
     - key: panel-fn
       handler: index.panel
+    - key: settings-fn
+      handler: index.settingsPage
     - key: masked-issue-fn
       handler: index.maskedIssue
 resources:
   - key: panel
     path: src/frontend/index.tsx
+  - key: settings
+    path: src/frontend/settings.tsx
   - key: panel-icon
     path: static
 permissions:

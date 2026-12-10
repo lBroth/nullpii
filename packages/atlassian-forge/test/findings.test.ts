@@ -11,6 +11,7 @@ import {
   placeholders,
   replaceSpansWithin,
 } from '../src/findings.js';
+import { KIND_NAMES } from '../src/settings.js';
 
 const TEXT = 'Call Mario Rossi at mario@acme.io';
 
@@ -50,6 +51,7 @@ describe('stored findings', () => {
     expect(
       JSON.stringify({
         engine: '0.6.0',
+        kinds: Object.keys(KIND_NAMES),
         scannedAt: new Date().toISOString(),
         fields: { summary: kept, description: kept },
       }).length,

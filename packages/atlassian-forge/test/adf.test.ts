@@ -123,6 +123,56 @@ describe('redactAdf', () => {
     expect(out.incomplete).toBe(false);
   });
 
+  // A span over a block end is kept whole, even when it takes the next block's first word
+  // ("whsec_…\nRotate"): which side holds the value cannot be told here, and cutting one off
+  // left values readable (below). Fixing the span itself belongs to the library's secret pass.
+  it.each([
+    [
+      'a value after its label',
+      [p(t('Password:')), p(t('hunter2 is the new one'))],
+      'Password:\nhunter2',
+      'hunter2',
+    ],
+    [
+      'a token wrapped over two paragraphs',
+      [p(t('Bearer eyJhbGciOi')), p(t('JIUzI1NiJ9 rotate'))],
+      'eyJhbGciOi\nJIUzI1NiJ9',
+      'JIUzI1NiJ9',
+    ],
+    [
+      'a span that starts before the block end',
+      [p(t('token ')), p(t('ghp_abcdef123 rotated'))],
+      ' \nghp_abcdef123',
+      'ghp_',
+    ],
+    [
+      'a name over two table cells',
+      [
+        {
+          type: 'table',
+          content: [
+            {
+              type: 'tableRow',
+              content: [
+                { type: 'tableCell', content: [p(t('Mario'))] },
+                { type: 'tableCell', content: [p(t('Rossi, Milan'))] },
+              ],
+            },
+          ],
+        },
+      ],
+      'Mario\nRossi',
+      'Rossi',
+    ],
+  ])('leaves no part of a span over a block end readable: %s', (_, content, value, part) => {
+    const d = doc(...(content as AdfNode[]));
+    const text = adfToText(d);
+    const start = text.indexOf(value);
+    const out = redactAdf(d, [{ start, end: start + value.length, with: '[SECRET]' }]);
+    expect(adfToText(out.doc)).not.toContain(part);
+    expect(out.applied).toHaveLength(1);
+  });
+
   it('gives the same text as masking the flat text, for spans in text nodes', () => {
     const d = doc(
       p(t('ring Mario '), bold('Rossi on +39 333'), t(' 123 4567')),

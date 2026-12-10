@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AdfNode } from '../src/adf.js';
 import { FINDINGS_PROPERTY } from '../src/findings.js';
 import { MAX_ORIGINALS_BYTES } from '../src/originals.js';
+import { DEFAULT_SETTINGS, type Settings } from '../src/settings.js';
 
 const paragraph = (text: string): AdfNode =>
   ({
@@ -45,6 +46,7 @@ const { jira, fresh } = vi.hoisted(() => {
     readStatus: 200,
     retryAfter: null as string | null,
     admin: false,
+    jiraAdmin: false,
     browse: true,
     /** Jira answers 404 for the issue. */
     gone: false,
@@ -95,8 +97,21 @@ vi.mock('@forge/api', () => {
         if (asUser && !jira.browse) return json(404, {});
         const has = (yes: boolean) => ({ havePermission: !asUser || yes });
         return json(200, {
-          permissions: { ADMINISTER_PROJECTS: has(jira.admin), BROWSE_PROJECTS: has(jira.browse) },
+          permissions: {
+            ADMINISTER: has(jira.jiraAdmin),
+            ADMINISTER_PROJECTS: has(jira.admin),
+            BROWSE_PROJECTS: has(jira.browse),
+          },
         });
+      }
+      if (path.startsWith('/rest/api/3/project/search')) {
+        // One project a page, so that listing has to page.
+        const projects = [
+          { id: '10000', key: 'SUP', name: 'Support' },
+          { id: '20000', key: 'OPS', name: 'Operations' },
+        ];
+        const at = Number(path.match(/startAt=(\d+)/)?.[1] ?? 0);
+        return json(200, { values: projects.slice(at, at + 1), isLast: at + 1 >= projects.length });
       }
       const prop = path.match(/\/properties\/(.+)$/);
       if (prop?.[1] !== undefined && init?.method === 'PUT') {
@@ -235,7 +250,7 @@ vi.mock('@forge/events', () => ({
 const PEOPLE = ['Mario Rossi', 'Anna Bianchi'];
 
 vi.mock('../src/engine.js', () => ({
-  scanText: async (_root: string, text: string) => {
+  scanText: async (_root: string, text: string, kinds: readonly string[]) => {
     if (jira.engineFails) throw new Error('engine failed');
     if (jira.hang) return new Promise(() => undefined);
     if (jira.failOn !== null && text.includes(jira.failOn)) throw new Error('engine failed');
@@ -247,7 +262,7 @@ vi.mock('../src/engine.js', () => ({
         findings.push({ label: 'private_person', start: at, end: at + name.length });
       }
     }
-    return { masked: '', findings };
+    return { masked: '', findings: findings.filter((f) => kinds.includes(f.label)) };
   },
 }));
 
@@ -260,9 +275,10 @@ const {
   panel,
   recheckDeletedProjects,
   scanIssue,
+  settingsPage,
 } = await import('../src/index.js');
 
-type QueueEvent = Parameters<typeof scanIssue>[0];
+type QueueEvent = Parameters<typeof scanIssue>[0] & { readonly delayInSeconds?: number };
 
 const SECRET_KEY = 'nullpii-originals:10001';
 const STATE_KEY = 'nullpii-state:10001';
@@ -279,18 +295,34 @@ const KEPT_KEY = 'nullpii-kept:10000:0:10001';
 const DELETED_KEY = 'nullpii-deleted:10001';
 const PROJECT_MARK = 'nullpii-deleted-project:10000';
 const CHECK_LIMIT = { key: 'nullpii-check', limit: 5 };
-const issueContext = { extension: { issue: { key: 'SUP-1' } } };
+const issueContext = {
+  extension: { issue: { key: 'SUP-1', id: '10001' }, project: { id: '10000' } },
+};
 const queued = {
   body: { issueKey: 'SUP-1', issueId: '10001' },
   concurrency: { key: 'nullpii-scan-SUP-1', limit: 1 },
 };
 
-/** A panel call as Forge makes it: the user comes from the runtime, not the page. */
-const callPanel = (functionKey: string, principal: object | null = { accountId: 'user-1' }) =>
-  (panel as unknown as (request: object, runtime: object) => Promise<Record<string, unknown>>)(
-    { call: { functionKey }, context: issueContext },
+/** A resolver call as Forge makes it: the user comes from the runtime, not the page. */
+const callResolver = (
+  definitions: unknown,
+  call: { functionKey: string; payload?: object },
+  principal: object | null = { accountId: 'user-1' },
+) =>
+  (definitions as (request: object, runtime: object) => Promise<Record<string, unknown>>)(
+    { call, context: issueContext },
     { principal: principal ?? undefined },
   );
+const callPanel = (functionKey: string, principal?: object | null) =>
+  callResolver(panel, { functionKey }, principal);
+const callSettings = (functionKey: string, payload?: object) =>
+  callResolver(settingsPage, { functionKey, ...(payload === undefined ? {} : { payload }) });
+const SETTINGS_KEY = 'nullpii-settings';
+/** Stores settings as the admin page would: scanning on, with `patch`. */
+const configure = (patch: Partial<Settings> = {}) =>
+  jira.kv.set(SETTINGS_KEY, { ...DEFAULT_SETTINGS, enabled: true, ...patch });
+/** What the app keeps in the store besides the site's settings. */
+const keptKeys = () => [...jira.kv.keys()].filter((k) => k !== SETTINGS_KEY);
 const stored = () => jira.kv.get(STATE_KEY) as Record<string, unknown>;
 const records = () => (jira.secrets.get(SECRET_KEY) as { records: unknown[] } | undefined)?.records;
 const scan = () => scanIssue({ body: { issueKey: 'SUP-1' } });
@@ -300,6 +332,8 @@ const retried = (retryCount: number) =>
 const check = (pass: number, checks: number) =>
   scanIssue({ body: { forgetIssueId: '10001', projectId: '10000', pass, checks } });
 const next = () => jira.pushed.shift() as QueueEvent;
+const created = () =>
+  onIssueEvent({ issue: { id: '10001', key: 'SUP-1', fields: { project: { id: '10000' } } } });
 const deleteIssue = () => onIssueDeleted({ issue: { id: '10001', key: 'SUP-1' } });
 const deleteProject = (id: string | number = '10000') => onProjectDeleted({ project: { id } });
 const markDeleted = () => jira.kv.set(DELETED_KEY, { until: Date.now() + 60_000 });
@@ -346,6 +380,7 @@ let logs: string[] = [];
 
 beforeEach(() => {
   Object.assign(jira, fresh(), { description: paragraph('Mario Rossi cannot log in.') });
+  configure();
   logs = [];
   vi.spyOn(console, 'info').mockImplementation((line: string) => {
     logs.push(line);
@@ -873,7 +908,7 @@ describe('the originals', () => {
     await scan();
     const read = vi.spyOn(jira.secrets, 'get');
     const before = logs.length;
-    expect(await callPanel('reveal')).toEqual({ allowed: false });
+    expect(await callPanel('reveal')).toEqual({ allowed: false, seenBy: 'project-admins' });
     expect(read).not.toHaveBeenCalled();
     expect(logs.slice(before)).toEqual(['originals of SUP-1: refused, not a project admin']);
   });
@@ -882,8 +917,180 @@ describe('the originals', () => {
     await scan();
     jira.admin = true;
     const before = logs.length;
-    expect(await callPanel('reveal', null)).toEqual({ allowed: false });
+    expect(await callPanel('reveal', null)).toEqual({ allowed: false, seenBy: 'project-admins' });
     expect(logs.slice(before)).toEqual(['originals of SUP-1: refused, no user in the call']);
+  });
+});
+
+describe('the settings', () => {
+  const ORIGINAL = {
+    summary: 'Login fails for Mario Rossi',
+    description: 'Mario Rossi cannot log in.',
+  };
+  const untouched = () => {
+    expect(jira.scans).toEqual([]);
+    expect(jira.writes).toEqual([]);
+    expect(jira.summary).toBe(ORIGINAL.summary);
+  };
+
+  it('are off after install: nothing is queued, scanned or rewritten', async () => {
+    jira.kv.delete(SETTINGS_KEY);
+    await created();
+    expect(jira.pushed).toEqual([]);
+    await scanWithId();
+    untouched();
+    expect(logs).toContain('scan of SUP-1 skipped: the settings do not scan it');
+  });
+
+  it('queue nothing for a project not chosen', async () => {
+    configure({ allProjects: false, projectIds: ['20000'] });
+    await created();
+    expect(jira.pushed).toEqual([]);
+  });
+
+  it('stop a scan turned off while the model ran, before any write', async () => {
+    jira.duringScan = () => {
+      jira.duringScan = null;
+      configure({ enabled: false });
+    };
+    await scanWithId();
+    expect(jira.writes).toEqual([]);
+    expect(jira.summary).toBe(ORIGINAL.summary);
+  });
+
+  it('queue a scan again when the kinds changed while the model ran', async () => {
+    jira.duringScan = () => {
+      jira.duringScan = null;
+      configure({ kinds: ['secret'] });
+    };
+    await scanWithId();
+    expect(jira.writes).toEqual([]);
+    expect(jira.pushed).toEqual([queued]);
+    expect(logs).toContain('scan of SUP-1 dropped: kinds changed, queued again');
+  });
+
+  it('count a record from before the settings as stale', async () => {
+    await scan();
+    const { kinds: _, ...old } = stored();
+    jira.kv.set(STATE_KEY, old);
+    expect(await callPanel('getState')).toMatchObject({ status: 'scanning' });
+    expect(jira.pushed).toEqual([queued]);
+    jira.scans.length = 0;
+    await maskedIssue({ issueKey: 'SUP-1' });
+    expect(jira.scans).toHaveLength(2);
+  });
+
+  it('skip the projects not chosen, and the queued mark with them', async () => {
+    configure({ allProjects: false, projectIds: ['20000'] });
+    await callPanel('rescan');
+    await scanWithId();
+    untouched();
+    expect(jira.kv.has(QUEUED_KEY)).toBe(false);
+    configure({ allProjects: false, projectIds: ['20000', '10000'] });
+    await scanWithId();
+    expect(jira.summary).toBe('Login fails for [PERSON]');
+  });
+
+  it('replace only the kinds chosen, in the issue and in the Rovo action', async () => {
+    configure({ kinds: ['secret'] });
+    await scan();
+    expect(jira.summary).toBe(ORIGINAL.summary);
+    expect(records()).toBeUndefined();
+    const { fields } = await callPanel('getState');
+    expect((fields as Array<{ counts: object }>).map((f) => f.counts)).toEqual([{}, {}]);
+    jira.kv.delete(STATE_KEY);
+    expect(await maskedIssue({ issueKey: 'SUP-1' })).toEqual(ORIGINAL);
+  });
+
+  it('make a scan with other kinds stale: the panel queues one, Rovo scans again', async () => {
+    configure({ kinds: ['secret'] });
+    await scan();
+    configure();
+    expect(await callPanel('getState')).toMatchObject({ status: 'scanning' });
+    expect(jira.pushed).toEqual([queued]);
+    expect(await maskedIssue({ issueKey: 'SUP-1' })).toEqual({
+      summary: 'Login fails for [PERSON]',
+      description: '[PERSON] cannot log in.',
+    });
+  });
+
+  it('turn the panel off for the project, with a way to settings for Jira admins', async () => {
+    configure({ enabled: false });
+    expect(await callPanel('getState')).toEqual({
+      status: 'off',
+      hasOriginals: false,
+      canConfigure: false,
+    });
+    jira.jiraAdmin = true;
+    expect(await callPanel('getState')).toMatchObject({ status: 'off', canConfigure: true });
+    expect(await callPanel('getState', null)).toMatchObject({ status: 'off', canConfigure: false });
+    expect(jira.pushed).toEqual([]);
+  });
+
+  it('turn the panel off without reading the issue', async () => {
+    configure({ enabled: false });
+    jira.readStatus = 500;
+    expect(await callPanel('getState')).toMatchObject({ status: 'off' });
+  });
+
+  it('leave the Rovo action masking, with nothing edited or queued', async () => {
+    configure({ enabled: false });
+    expect(await maskedIssue({ issueKey: 'SUP-1' })).toEqual({
+      summary: 'Login fails for [PERSON]',
+      description: '[PERSON] cannot log in.',
+    });
+    expect(jira.writes).toEqual([]);
+    expect(jira.pushed).toEqual([]);
+  });
+
+  it('keep offering the originals saved before scanning was turned off', async () => {
+    await scan();
+    configure({ enabled: false });
+    expect(await callPanel('getState')).toMatchObject({ status: 'off', hasOriginals: true });
+    jira.admin = true;
+    expect(await callPanel('reveal')).toMatchObject({ allowed: true });
+  });
+
+  it('can keep the originals for Jira admins only', async () => {
+    configure({ originals: 'jira-admins' });
+    await scan();
+    jira.admin = true;
+    expect(await callPanel('reveal')).toEqual({ allowed: false, seenBy: 'jira-admins' });
+    expect(logs).toContain('originals of SUP-1: refused, not a Jira admin');
+    jira.jiraAdmin = true;
+    expect(await callPanel('reveal')).toMatchObject({ allowed: true });
+  });
+});
+
+describe('the settings page', () => {
+  const chosen = { ...DEFAULT_SETTINGS, enabled: true, allProjects: false, projectIds: ['20000'] };
+
+  it('is refused to anyone but a Jira admin, and saves nothing', async () => {
+    jira.admin = true;
+    await expect(callSettings('getSettings')).rejects.toThrow('Only Jira admins');
+    await expect(callSettings('saveSettings', chosen)).rejects.toThrow('Only Jira admins');
+    expect(jira.kv.get(SETTINGS_KEY)).toMatchObject({ allProjects: true });
+  });
+
+  it('lists the settings, the kinds by placeholder and the projects', async () => {
+    jira.jiraAdmin = true;
+    const page = await callSettings('getSettings');
+    expect(page.settings).toMatchObject({ enabled: true, allProjects: true });
+    expect(page.kinds).toContainEqual({ label: 'Names [PERSON]', value: 'private_person' });
+    expect(page.projects).toEqual([
+      { label: 'Support (SUP)', value: '10000' },
+      { label: 'Operations (OPS)', value: '20000' },
+    ]);
+  });
+
+  it('saves what it accepts, and says why it refuses the rest', async () => {
+    jira.jiraAdmin = true;
+    expect(await callSettings('saveSettings', chosen)).toEqual({ settings: chosen });
+    expect(jira.kv.get(SETTINGS_KEY)).toEqual(chosen);
+    expect(await callSettings('saveSettings', { ...chosen, projectIds: [] })).toEqual({
+      error: 'Choose at least one project.',
+    });
+    expect(jira.kv.get(SETTINGS_KEY)).toEqual(chosen);
   });
 });
 
@@ -1146,7 +1353,7 @@ describe('a deleted issue', () => {
     await deleteIssue();
     expect(jira.secrets.size).toBe(0);
     // Only the mark that Jira deleted it, which expires.
-    expect([...jira.kv.keys()]).toEqual([DELETED_KEY]);
+    expect(keptKeys()).toEqual([DELETED_KEY]);
   });
 
   it('has a queued scan dropped, not retried, and what it left cleared', async () => {
@@ -1169,7 +1376,7 @@ describe('a deleted issue', () => {
     };
     await scan();
     expect(jira.secrets.size).toBe(0);
-    expect([...jira.kv.keys()]).toEqual([DELETED_KEY]);
+    expect(keptKeys()).toEqual([DELETED_KEY]);
     expect(logs).toContain('scan of SUP-1 dropped: Jira deleted the issue');
   });
 
@@ -1250,7 +1457,7 @@ describe('a deleted project', () => {
     expect(jira.pushed).toEqual([{ body: { forgetProject: '10000', pass: 0 } }]);
     await drain();
     expect(jira.secrets.size).toBe(0);
-    expect([...jira.kv.keys()]).toEqual([PROJECT_MARK]);
+    expect(keptKeys()).toEqual([PROJECT_MARK]);
   });
 
   it('keeps an issue that moved to another project, noted there', async () => {
@@ -1402,7 +1609,7 @@ describe('a check of a deleted project issue', () => {
     await deleteProject();
     jira.onPush = runChecksAtOnce;
     await drain();
-    expect([...jira.kv.keys()]).toEqual([PROJECT_MARK]);
+    expect(keptKeys()).toEqual([PROJECT_MARK]);
   });
 
   it('that ends while its note is set aside leaves no checking key', async () => {
@@ -1418,7 +1625,7 @@ describe('a check of a deleted project issue', () => {
       await scanIssue(event as QueueEvent);
     };
     await drain();
-    expect([...jira.kv.keys()]).toEqual([PROJECT_MARK]);
+    expect(keptKeys()).toEqual([PROJECT_MARK]);
   });
 
   it('keeps the issue once the project mark is gone', async () => {
@@ -1436,7 +1643,7 @@ describe('a check of a deleted project issue', () => {
     jira.gone = true;
     await scanIssue(event);
     expect(jira.secrets.size).toBe(0);
-    expect([...jira.kv.keys()]).toEqual([PROJECT_MARK]);
+    expect(keptKeys()).toEqual([PROJECT_MARK]);
   });
 });
 
@@ -1478,7 +1685,7 @@ describe('an issue a deleted project still holds', () => {
   it('leaves no note behind once Jira deletes it', async () => {
     await keptAfterFirstChecks();
     await deleteIssue();
-    expect([...jira.kv.keys()].sort()).toEqual([PROJECT_MARK, DELETED_KEY]);
+    expect(keptKeys().sort()).toEqual([PROJECT_MARK, DELETED_KEY]);
   });
 
   it('gets a pass started again when the run stops before it is queued', async () => {
@@ -1579,7 +1786,7 @@ describe('a moved issue', () => {
 
   it('is not noted on other events when the app keeps nothing about it', async () => {
     await statusChanged('20000');
-    expect(jira.kv.size).toBe(0);
+    expect(keptKeys()).toEqual([]);
   });
 
   it('is noted by its move even before its first scan', async () => {

@@ -111,22 +111,47 @@ export async function editIssue(
   return { status: res.status, issue: toIssue((await res.json()) as IssueJson) };
 }
 
-type ProjectPermission = 'ADMINISTER_PROJECTS' | 'BROWSE_PROJECTS';
+type Permission = 'ADMINISTER' | 'ADMINISTER_PROJECTS' | 'BROWSE_PROJECTS';
 
-/** Whether the calling user has `permission` on the issue, asked as that user. */
+/** Whether the calling user has `permission` on the issue (site-wide for `null`), asked as them. */
 export async function userHasPermission(
-  issueKey: string,
-  permission: ProjectPermission,
+  issueKey: string | null,
+  permission: Permission,
 ): Promise<boolean> {
   const res = await asUser().requestJira(
-    route`/rest/api/3/mypermissions?issueKey=${issueKey}&permissions=${permission}`,
+    issueKey === null
+      ? route`/rest/api/3/mypermissions?permissions=${permission}`
+      : route`/rest/api/3/mypermissions?issueKey=${issueKey}&permissions=${permission}`,
   );
   if (res.status === NOT_FOUND) return false;
-  if (!res.ok) throw new JiraError(`GET mypermissions for ${issueKey}`, res.status);
+  if (!res.ok) throw new JiraError(`GET mypermissions for ${issueKey ?? 'the site'}`, res.status);
   const body = (await res.json()) as {
     permissions?: Record<string, { havePermission?: boolean } | undefined>;
   };
   return body.permissions?.[permission]?.havePermission === true;
+}
+
+/** A Jira project, as the settings page lists it. */
+export interface Project {
+  readonly id: string;
+  readonly key: string;
+  readonly name: string;
+}
+
+const PROJECTS_PER_PAGE = 50;
+
+/** Every project the app can see, by name. */
+export async function listProjects(): Promise<Project[]> {
+  const out: Project[] = [];
+  for (;;) {
+    const res = await asApp().requestJira(
+      route`/rest/api/3/project/search?orderBy=name&startAt=${out.length}&maxResults=${PROJECTS_PER_PAGE}`,
+    );
+    if (!res.ok) throw new JiraError('GET project search', res.status);
+    const page = (await res.json()) as { readonly values: Project[]; readonly isLast?: boolean };
+    out.push(...page.values.map(({ id, key, name }) => ({ id, key, name })));
+    if (page.isLast !== false || page.values.length === 0) return out;
+  }
 }
 
 /** Writes the findings to the issue's {@link FINDINGS_PROPERTY} property. */

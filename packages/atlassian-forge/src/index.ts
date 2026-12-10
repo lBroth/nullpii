@@ -3,7 +3,7 @@
 
 import ResolverModule from '@forge/resolver';
 import { type IssueEvent, giveUpCheck, runCheck, runProjectPage } from './cleanup.js';
-import { scanText } from './engine.js';
+import { type Finding, scanText } from './engine.js';
 import {
   SCANNED_FIELDS,
   type ScannedField,
@@ -16,6 +16,7 @@ import {
 import {
   JiraError,
   issueText,
+  listProjects,
   readIssue,
   readIssueIfAny,
   userHasPermission,
@@ -24,6 +25,16 @@ import {
 import { type OriginalsText, originalsText, readOriginals } from './originals.js';
 import { type QueueBody, queueScan } from './queue.js';
 import { type Found, findingsAfter, redactIssue } from './redact.js';
+import {
+  KIND_NAMES,
+  type Kind,
+  type OriginalsAccess,
+  type Settings,
+  parseSettings,
+  readSettings,
+  scansProject,
+  writeSettings,
+} from './settings.js';
 import {
   acquire,
   clearAttempts,
@@ -79,17 +90,24 @@ export async function onIssueEvent(event: IssueEvent): Promise<void> {
   if (items !== undefined && !items.some((i) => SCANNED_FIELDS.includes(i.field as ScannedField))) {
     return;
   }
+  if (!scansProject(await readSettings(), String(projectId ?? ''))) return;
   await queueScan(issueKey, issueId);
   console.info(`queued a scan of ${issueKey} (${event.eventType ?? 'event'})`);
 }
 
-async function scanFields(text: Readonly<Record<ScannedField, string>>): Promise<Found> {
-  const found: Partial<Record<ScannedField, Found[ScannedField]>> = {};
-  for (const field of SCANNED_FIELDS) found[field] = (await scanText(ROOT, text[field])).findings;
-  return found as Found;
+/** The findings of the kinds the admin chose. */
+async function findIn(text: string, kinds: readonly Kind[]): Promise<readonly Finding[]> {
+  return (await scanText(ROOT, text, kinds)).findings;
 }
 
-const rescan = async (t: string) => (await scanText(ROOT, t)).findings;
+async function scanFields(
+  text: Readonly<Record<ScannedField, string>>,
+  kinds: readonly Kind[],
+): Promise<Found> {
+  const found: Partial<Record<ScannedField, Found[ScannedField]>> = {};
+  for (const field of SCANNED_FIELDS) found[field] = await findIn(text[field], kinds);
+  return found as Found;
+}
 
 interface Progress {
   attempt: number;
@@ -121,6 +139,15 @@ async function giveUp(
   console.info(`scan of ${issueKey} given up after ${attempts} attempts: ${reason}`);
 }
 
+const sameKinds = (a: readonly string[] | undefined, b: readonly string[]) =>
+  a?.join() === b.join();
+
+/** Drops the scan of an issue in a project the settings do not scan. */
+async function skipScan(issueKey: string, issueId: string): Promise<void> {
+  await Promise.all([clearQueued(issueId), clearAttempts(issueId)]);
+  console.info(`scan of ${issueKey} skipped: the settings do not scan it`);
+}
+
 /** Scans and redacts the issue; the caller holds its lock. */
 async function scanLocked(
   issueKey: string,
@@ -130,6 +157,12 @@ async function scanLocked(
 ): Promise<void> {
   // Read under the lock: no other scan of the issue edits it from here on.
   const issue = await readIssue(issueKey);
+  const settings = await readSettings();
+  if (!scansProject(settings, issue.projectId)) {
+    await skipScan(issueKey, issueId);
+    return;
+  }
+  const { kinds } = settings;
   const text = issueText(issue);
   progress.hash = issueTextHash(text);
   // Counted before any work: a run killed by a timeout never reaches catch or finally.
@@ -145,14 +178,27 @@ async function scanLocked(
   }
   await noteNewIssue(issue.projectId, issueId);
   const previous = await readState(issueId);
-  const found = await scanFields(text);
+  const found = await scanFields(text, kinds);
+  // The model may run for minutes: an admin may have changed the settings meanwhile.
+  const now = await readSettings();
+  if (!scansProject(now, issue.projectId)) {
+    await skipScan(issueKey, issueId);
+    return;
+  }
+  if (!sameKinds(now.kinds, kinds)) {
+    await clearAttempts(issueId);
+    await queueScan(issueKey, issueId);
+    console.info(`scan of ${issueKey} dropped: kinds changed, queued again`);
+    return;
+  }
   const redacted = await redactIssue(issueKey, issue, text, found);
   const v = __NULLPII_VERSION__;
   // Counts first: a retry after a later failure finds nothing left to redact and would lose them.
   if (redacted !== null) {
-    await writeState(issueId, await findingsAfter(v, text, found, previous, redacted, null));
+    await writeState(issueId, await findingsAfter(v, kinds, text, found, previous, redacted, null));
   }
-  const state = await findingsAfter(v, text, found, previous, redacted, rescan);
+  const rescan = (t: string) => findIn(t, kinds);
+  const state = await findingsAfter(v, kinds, text, found, previous, redacted, rescan);
   await writeState(issueId, state);
   await mirrorFindings(issueKey, state);
   await Promise.all([clearQueued(issueId), clearFailure(issueId), clearAttempts(issueId)]);
@@ -295,22 +341,34 @@ export interface PanelField {
   readonly truncated: boolean;
 }
 
-/** What the issue panel shows. */
-export interface PanelState {
+/** What the issue panel shows while the app scans the issue's project. */
+export interface ScanState {
   /** `failed`: the app gave up scanning the text as it stands. */
   readonly status: 'scanned' | 'scanning' | 'failed';
   /** Why, as a code (`jira-403`, `stopped`, `error`), when `failed`. */
   readonly failure: string | null;
   readonly scannedAt: string | null;
   readonly redactedAt: string | null;
-  /** Secret storage holds originals of the issue (shown to project admins). */
+  /** Secret storage holds originals of the issue. */
   readonly hasOriginals: boolean;
   readonly fields: readonly PanelField[];
 }
 
-/** The originals, newest first, or a refusal. */
+/** What the issue panel shows when the app does not scan the issue's project. */
+export interface OffState {
+  readonly status: 'off';
+  /** Kept from before scanning was turned off. */
+  readonly hasOriginals: boolean;
+  /** The viewer is a Jira admin, who can turn scanning on. */
+  readonly canConfigure: boolean;
+}
+
+/** What the issue panel shows. */
+export type PanelState = ScanState | OffState;
+
+/** The originals, newest first, or a refusal naming who may see them. */
 export type RevealResult =
-  | { readonly allowed: false }
+  | { readonly allowed: false; readonly seenBy: OriginalsAccess }
   | { readonly allowed: true; readonly records: readonly OriginalsText[] };
 
 /** Queues at most one scan per stale state: the panel asks on every poll, from every viewer. */
@@ -326,7 +384,21 @@ async function queueOnce(issueKey: string, issueId: string): Promise<void> {
   }
 }
 
-async function panelState(issueKey: string): Promise<PanelState> {
+/** The panel's state; in a project the app does not scan, without reading the issue. */
+async function panelState(context: IssueContext): Promise<PanelState> {
+  const issueKey = contextIssueKey(context);
+  const { issue: shown, project } = context.extension ?? {};
+  if (shown?.id === undefined || project?.id === undefined) {
+    throw new Error('no issue or project id in the context');
+  }
+  const settings = await readSettings();
+  if (!scansProject(settings, String(project.id))) {
+    const [originals, canConfigure] = await Promise.all([
+      readOriginals(String(shown.id)),
+      context.accountId !== undefined && userHasPermission(null, 'ADMINISTER'),
+    ]);
+    return { status: 'off', hasOriginals: originals.length > 0, canConfigure };
+  }
   const issue = await readIssue(issueKey);
   const text = issueText(issue);
   const [stored, originals, failure] = await Promise.all([
@@ -334,7 +406,7 @@ async function panelState(issueKey: string): Promise<PanelState> {
     readOriginals(issue.id),
     readFailure(issue.id),
   ]);
-  let stale = stored === null;
+  let stale = !sameKinds(stored?.kinds, settings.kinds);
   const fields = SCANNED_FIELDS.map((field): PanelField => {
     const found = stored?.fields[field];
     const current = found !== undefined && textHash(text[field]) === found.hash;
@@ -371,7 +443,10 @@ async function panelState(issueKey: string): Promise<PanelState> {
 /** Set by Forge, not by the page, so it can be trusted for authorization. */
 interface IssueContext {
   readonly accountId?: string;
-  readonly extension?: { readonly issue?: { readonly key?: string } };
+  readonly extension?: {
+    readonly issue?: { readonly key?: string; readonly id?: string };
+    readonly project?: { readonly id?: string };
+  };
 }
 
 function contextIssueKey(context: IssueContext): string {
@@ -384,16 +459,23 @@ function contextIssueKey(context: IssueContext): string {
 const Resolver =
   (ResolverModule as unknown as { default?: typeof ResolverModule }).default ?? ResolverModule;
 
-/** The originals, only for a project admin, checked here as the calling user. */
+const ORIGINALS_PERMISSION = {
+  'project-admins': { permission: 'ADMINISTER_PROJECTS', who: 'a project admin' },
+  'jira-admins': { permission: 'ADMINISTER', who: 'a Jira admin' },
+} as const satisfies Record<OriginalsAccess, object>;
+
+/** The originals, only for whom the settings allow, checked here as the calling user. */
 async function reveal(context: IssueContext): Promise<RevealResult> {
   const issueKey = contextIssueKey(context);
+  const seenBy = (await readSettings()).originals;
   if (context.accountId === undefined) {
     console.info(`originals of ${issueKey}: refused, no user in the call`);
-    return { allowed: false };
+    return { allowed: false, seenBy };
   }
-  if (!(await userHasPermission(issueKey, 'ADMINISTER_PROJECTS'))) {
-    console.info(`originals of ${issueKey}: refused, not a project admin`);
-    return { allowed: false };
+  const { permission, who } = ORIGINALS_PERMISSION[seenBy];
+  if (!(await userHasPermission(issueKey, permission))) {
+    console.info(`originals of ${issueKey}: refused, not ${who}`);
+    return { allowed: false, seenBy };
   }
   const { id } = await readIssue(issueKey);
   const records = await readOriginals(id);
@@ -402,7 +484,7 @@ async function reveal(context: IssueContext): Promise<RevealResult> {
 }
 
 const resolver = new Resolver();
-resolver.define('getState', ({ context }) => panelState(contextIssueKey(context as IssueContext)));
+resolver.define('getState', ({ context }) => panelState(context as IssueContext));
 resolver.define('rescan', async ({ context }) => {
   const issueKey = contextIssueKey(context as IssueContext);
   const { id } = await readIssue(issueKey);
@@ -413,6 +495,61 @@ resolver.define('rescan', async ({ context }) => {
 resolver.define('reveal', ({ context }) => reveal(context as IssueContext));
 /** The issue panel's resolver. */
 export const panel = resolver.getDefinitions();
+
+/** A choice on the settings page. */
+export interface SettingsOption {
+  readonly label: string;
+  readonly value: string;
+}
+
+/** What the settings page shows: the settings and the choices they are made from. */
+export interface SettingsPageData {
+  readonly settings: Settings;
+  readonly kinds: readonly SettingsOption[];
+  readonly projects: readonly SettingsOption[];
+}
+
+/** The settings, or why they were not saved. */
+export type SaveResult = { readonly settings: Settings } | { readonly error: string };
+
+/** Jira shows the admin page only to Jira admins, but anyone could call its resolver. */
+async function assertJiraAdmin(): Promise<void> {
+  if (!(await userHasPermission(null, 'ADMINISTER'))) {
+    throw new Error('Only Jira admins can change these settings.');
+  }
+}
+
+async function settingsPageData(): Promise<SettingsPageData> {
+  await assertJiraAdmin();
+  const [settings, projects] = await Promise.all([readSettings(), listProjects()]);
+  return {
+    settings,
+    kinds: Object.entries(KIND_NAMES).map(([kind, name]) => ({
+      label: `${name} [${labelName(kind)}]`,
+      value: kind,
+    })),
+    projects: projects.map((p) => ({ label: `${p.name} (${p.key})`, value: p.id })),
+  };
+}
+
+async function saveSettings(input: unknown): Promise<SaveResult> {
+  await assertJiraAdmin();
+  const parsed = parseSettings(input);
+  if ('error' in parsed) return parsed;
+  const { enabled, allProjects, projectIds, kinds, originals } = parsed.settings;
+  await writeSettings(parsed.settings);
+  const where = allProjects ? 'all projects' : `${projectIds.length} projects`;
+  console.info(
+    `settings saved: scanning ${enabled ? 'on' : 'off'}, ${where}, ${kinds.length} kinds, originals for ${originals}`,
+  );
+  return parsed;
+}
+
+const adminResolver = new Resolver();
+adminResolver.define('getSettings', () => settingsPageData());
+adminResolver.define('saveSettings', ({ payload }) => saveSettings(payload));
+/** The admin page's resolver. */
+export const settingsPage = adminResolver.getDefinitions();
 
 interface ActionPayload {
   readonly issueKey?: string;
@@ -431,13 +568,14 @@ export async function maskedIssue(
   if (!(await userHasPermission(issueKey, 'BROWSE_PROJECTS'))) return NO_SUCH_ISSUE;
   const issue = await readIssue(issueKey);
   const text = issueText(issue);
-  const stored = await readState(issue.id);
+  const [stored, { kinds }] = await Promise.all([readState(issue.id), readSettings()]);
+  const current = sameKinds(stored?.kinds, kinds) ? stored : null;
   const out: Partial<Record<ScannedField, string>> = {};
   for (const field of SCANNED_FIELDS) {
-    const found = stored?.fields[field];
+    const found = current?.fields[field];
     out[field] =
       (found === undefined ? null : maskWithFindings(text[field], found)) ??
-      maskText(text[field], (await scanText(ROOT, text[field])).findings);
+      maskText(text[field], await findIn(text[field], kinds));
   }
   return out as Record<ScannedField, string>;
 }

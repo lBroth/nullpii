@@ -236,6 +236,7 @@ function withRedacted(
 /** The state after a scan; without `scan`, a field the edit left unfinished is marked truncated. */
 export async function findingsAfter(
   engine: string,
+  kinds: readonly string[],
   text: IssueText,
   found: Found,
   previous: IssueFindings | null,
@@ -263,6 +264,7 @@ export async function findingsAfter(
   const redactedAt = redacted?.at ?? previous?.redactedAt;
   return {
     engine,
+    kinds,
     scannedAt: new Date().toISOString(),
     ...(redactedAt === undefined ? {} : { redactedAt }),
     fields,

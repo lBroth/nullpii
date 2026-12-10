@@ -31,6 +31,8 @@ export interface FieldFindings {
 export interface IssueFindings {
   /** The nullpii version that scanned. */
   readonly engine: string;
+  /** The kinds the scan kept, in settings order; records from before the settings lack it: stale. */
+  readonly kinds?: readonly string[];
   readonly scannedAt: string;
   /** When the app last replaced findings in the issue's text. */
   readonly redactedAt?: string;

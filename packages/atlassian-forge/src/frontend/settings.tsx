@@ -60,6 +60,8 @@ function SettingsForm({ data }: { data: SettingsPageData }) {
   }));
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<SaveResult | null>(null);
+  // A save replaces an unreadable record: the warning goes with it, for good.
+  const [replaced, setReplaced] = useState(false);
   const change = (patch: Partial<Settings>) => {
     setDraft((d) => ({ ...d, ...patch }));
     setResult(null);
@@ -75,8 +77,6 @@ function SettingsForm({ data }: { data: SettingsPageData }) {
       .catch((e: unknown) => setResult({ error: message(e) }))
       .finally(() => setSaving(false));
   };
-  // A save replaces an unreadable record: the warning goes with it, for good.
-  const [replaced, setReplaced] = useState(false);
   const unreadable = data.invalid && !replaced;
   return (
     <Stack space="space.300">

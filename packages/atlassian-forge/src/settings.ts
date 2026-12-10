@@ -58,7 +58,9 @@ export const DEFAULT_SETTINGS: Settings = {
 const UNREADABLE_SETTINGS: Settings = { ...DEFAULT_SETTINGS, originals: 'jira-admins' };
 
 const SETTINGS_KEY = 'nullpii-settings';
-/** Once per function instance: settings are read on every event, scan and panel poll. */
+/** Whether this function instance already logged the invalid record. Module state against the
+ * repo rule, because settings are read on every event, scan and panel poll: one line per instance,
+ * not one per read. Reset by a valid read, so a record that turns invalid again is logged again. */
 let warnedInvalid = false;
 const SETTINGS_FIELDS: readonly string[] = Object.keys(DEFAULT_SETTINGS);
 const PROJECT_ID = /^\d{1,18}$/;
@@ -70,9 +72,9 @@ export async function readSettings(): Promise<Settings> {
   const { settings, invalid } = await readSettingsToEdit();
   // A record saved by another version, or written by hand, never reaches the scans.
   if (invalid && !warnedInvalid) {
-    warnedInvalid = true;
     console.warn('stored settings are not valid: scanning is off until they are saved');
   }
+  warnedInvalid = invalid;
   return settings;
 }
 

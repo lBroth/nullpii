@@ -129,6 +129,9 @@ async function mirrorFindings(issueKey: string, state: Parameters<typeof writeFi
 /** The failure hash when the issue's text was never read. */
 const BEFORE_TEXT = '';
 
+/** ` (status)` for a Jira error, else empty: for log lines, which never carry issue text. */
+const statusOf = (err: unknown) => (err instanceof JiraError ? ` (${err.status})` : '');
+
 async function giveUp(
   issueKey: string,
   issueId: string,
@@ -138,14 +141,22 @@ async function giveUp(
 ): Promise<void> {
   // No failure is kept for an issue the settings no longer scan; when that cannot be checked, the
   // failure (a reason and a hash, never text) is kept so the panel can show it.
-  if (!(await stillScanned(issueKey).catch(() => true))) {
+  const scanned = await stillScanned(issueKey).catch((err: unknown) => {
+    console.info(`scan of ${issueKey}: project check before giving up failed${statusOf(err)}`);
+    return true;
+  });
+  if (!scanned) {
     await skipScan(issueKey, issueId);
     return;
   }
   await writeFailure(issueId, reason, hash);
   await clearQueued(issueId);
   // A deletion before or during the write above may have cleared already: nothing is left behind.
-  if (await isIssueDeleted(issueId).catch(() => false)) {
+  const deleted = await isIssueDeleted(issueId).catch((err: unknown) => {
+    console.info(`scan of ${issueKey}: deletion check after giving up failed${statusOf(err)}`);
+    return false;
+  });
+  if (deleted) {
     await forgetIssue(issueId);
     console.info(`scan of ${issueKey} dropped: Jira deleted the issue`);
     return;

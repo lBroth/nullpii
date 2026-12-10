@@ -151,8 +151,8 @@ async function planWithRecords(
 
 /** {@link redactIssue}'s answer when an admin changed the kinds during the scan: nothing edited. */
 export const KINDS_CHANGED = 'kinds-changed';
-/** {@link redactIssue}'s answer when the issue left the projects the app scans during the scan
- * (moved, or the settings changed): nothing edited, and nothing about it may be written. */
+/** {@link redactIssue}'s answer when the issue moved during the scan, or the settings no longer
+ * scan it: nothing edited, and the caller decides again from its current project. */
 export const NOT_SCANNED = 'not-scanned';
 
 /** Saves the originals, then redacts the issue; `null` if nothing was replaced. The caller holds

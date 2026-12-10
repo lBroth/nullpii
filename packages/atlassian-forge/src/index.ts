@@ -158,7 +158,11 @@ async function scanLocked(
   // Settings first, on the issue's current project: the text is read only where the app scans.
   const settings = await readSettings();
   const ref = await readIssueRefIfAny(issueKey);
-  if (ref === null || !scansProject(settings, ref.projectId)) {
+  if (ref === null) {
+    await dropNotFound(issueKey, issueId);
+    return;
+  }
+  if (!scansProject(settings, ref.projectId)) {
     await skipScan(issueKey, issueId);
     return;
   }
@@ -403,14 +407,19 @@ async function panelState(context: IssueContext): Promise<PanelState> {
     throw new Error('no issue or project id in the context');
   }
   const settings = await readSettings();
-  if (!scansProject(settings, String(project.id))) {
+  const off = async (): Promise<PanelState> => {
     const [originals, canConfigure] = await Promise.all([
       readOriginals(String(shown.id)),
       context.accountId !== undefined && userHasPermission(null, 'ADMINISTER'),
     ]);
     return { status: 'off', hasOriginals: originals.length > 0, canConfigure };
-  }
+  };
+  if (!scansProject(settings, String(project.id))) return off();
+  // The context keeps the project the panel opened in: the issue may have moved since.
+  const ref = await readIssueRefIfAny(issueKey);
+  if (ref !== null && !scansProject(settings, ref.projectId)) return off();
   const issue = await readIssue(issueKey);
+  if (!scansProject(settings, issue.projectId)) return off();
   const text = issueText(issue);
   const [stored, originals, failure] = await Promise.all([
     readState(issue.id),

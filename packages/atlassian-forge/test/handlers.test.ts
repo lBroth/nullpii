@@ -1044,6 +1044,15 @@ describe('the settings', () => {
     expect(jira.pushed).toEqual([]);
   });
 
+  it('turn the panel off, without reading its text, for an issue moved out since it opened', async () => {
+    configure({ allProjects: false, projectIds: ['10000'] });
+    jira.projectId = '20000';
+    jira.textReads = 0;
+    expect(await callPanel('getState')).toMatchObject({ status: 'off' });
+    expect(jira.textReads).toBe(0);
+    expect(jira.pushed).toEqual([]);
+  });
+
   it('turn the panel off without reading the issue', async () => {
     configure({ enabled: false });
     jira.readStatus = 500;

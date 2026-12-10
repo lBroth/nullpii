@@ -1106,6 +1106,16 @@ describe('the settings', () => {
     expect(logs).toContain('scan of SUP-1 skipped: the settings do not scan it');
   });
 
+  it('show originals only to Jira admins while the stored settings record cannot be read', async () => {
+    await scan();
+    jira.kv.set(SETTINGS_KEY, { enabled: true, originals: 'jira-admins', extra: 1 });
+    jira.admin = true;
+    jira.jiraAdmin = false;
+    expect(await callPanel('reveal')).toEqual({ allowed: false, seenBy: 'jira-admins' });
+    jira.jiraAdmin = true;
+    expect(await callPanel('reveal')).toMatchObject({ allowed: true });
+  });
+
   it('let a Jira admin save over a stored settings record they cannot read', async () => {
     jira.kv.set(SETTINGS_KEY, { enabled: true, kinds: 'all' });
     jira.jiraAdmin = true;

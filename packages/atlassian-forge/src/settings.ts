@@ -61,10 +61,12 @@ const INVALID = { error: 'Invalid settings.' } as const;
 /** The stored settings, or the defaults (scanning off) before an admin saved valid ones. */
 export async function readSettings(): Promise<Settings> {
   const { settings, invalid } = await readSettingsToEdit();
+  if (!invalid) return settings;
   // A record saved by another version, or written by hand, never reaches the scans: until an admin
-  // saves valid settings, the app works as with scanning off.
-  if (invalid) console.warn('stored settings are not valid: scanning is off until they are saved');
-  return settings;
+  // saves valid settings, the app works as with scanning off and only Jira admins see originals,
+  // the narrowest choice an admin may have made.
+  console.warn('stored settings are not valid: scanning is off until they are saved');
+  return { ...settings, originals: 'jira-admins' };
 }
 
 /** For the settings page: an invalid record shows as the defaults (scanning off), so that saving
@@ -86,11 +88,11 @@ export async function writeSettings(settings: Settings): Promise<void> {
   await kvs.set(SETTINGS_KEY, settings);
 }
 
-/** Whether the app scans and redacts the issues of `projectId`. */
 /** Whether two lists name the same kinds, in the settings' order. */
 export const sameKinds = (a: readonly string[] | undefined, b: readonly string[]) =>
   a?.join() === b.join();
 
+/** Whether the app scans and redacts the issues of `projectId`. */
 export function scansProject(settings: Settings, projectId: string): boolean {
   return settings.enabled && (settings.allProjects || settings.projectIds.includes(projectId));
 }

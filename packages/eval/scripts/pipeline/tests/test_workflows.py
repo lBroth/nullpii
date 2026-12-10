@@ -475,6 +475,8 @@ OLDER_PINS = _pins(**{next(iter(_pins()["files"])): "0" * 64})
     ([], [{"run": 1, "sha": "d" * 40, "pins": OLDER_PINS, "version": "0.6.0"}], True),
     ([], [{"run": 1, "sha": "d" * 40, "pins": _pins(), "version": "0.5.0"}], True),
     ([], [{"run": 1, "sha": "d" * 40, "pins": {}, "version": "0.6.0"}], True),
+    # Records that are not objects are ignored.
+    ([{"number": 7, "measured": "x"}, {"number": 8, "measured": None}, "x"], ["x", None], True),
 ])
 def test_a_due_nano_run_is_not_dispatched_while_one_already_measures_this_build(tmp_path, prs, runs, dispatched):
     root = _tree(tmp_path, "0.6.0", ("0.6.0", OLD_BUILD))
@@ -482,8 +484,8 @@ def test_a_due_nano_run_is_not_dispatched_while_one_already_measures_this_build(
     assert (plan.nano_covered(root, prs, runs) is None) is dispatched
 
 
-def test_the_plan_job_feeds_the_open_nano_prs_and_runs_to_the_decision():
-    job = _jobs(BENCH)["plan"]
+def test_the_nano_dispatch_job_feeds_the_open_nano_prs_and_runs_to_the_decision():
+    job = _jobs(BENCH)["nano-dispatch"]
     assert "run-name: bench ${{ inputs.model || 'on push' }}" in BENCH.read_text()
     assert 'test("^bench/nano-run-[0-9]+$")' in job and "isCrossRepository | not" in job
     assert '.displayTitle == "bench nano" and .status != "completed"' in job
@@ -492,6 +494,9 @@ def test_the_plan_job_feeds_the_open_nano_prs_and_runs_to_the_decision():
     assert 'nano-covered --prs "$RUNNER_TEMP/covered/prs.json" --runs "$RUNNER_TEMP/covered/runs.json"' in job
     assert "if: ${{ steps.covered.outputs.dispatch == 'true' }}" in job
     assert approval.BRANCH.fullmatch("bench/nano-run-12")
+    # Fail open: an empty read is left out, and a failed one dispatches.
+    assert "set -o pipefail" in job and '[ -n "$measured" ] || continue' in job
+    assert 'if ! gather; then' in job and 'rm -f "$dir/prs.json" "$dir/runs.json"' in job
 
 
 def test_git_names_the_files_changed_since_a_commit_and_none_for_an_unknown_one():
@@ -507,22 +512,33 @@ def test_the_push_filter_runs_on_the_nano_pins_and_the_full_filter_does_not():
     assert plan.full_paths() == [p for p in push_paths(BENCH) if p != models.NANO_PINS]
 
 
-def test_the_plan_job_dispatches_the_nano_run_and_hands_the_model_on():
-    job = _jobs(BENCH)["plan"]
-    assert "actions: write" in job and "secrets." not in job and "environment" not in job
+def test_the_plan_job_reads_no_api_and_hands_the_models_on():
+    jobs = _jobs(BENCH)
+    job = jobs["plan"]
+    assert "secrets." not in job and "environment" not in job and "GH_TOKEN" not in job and "gh " not in job
+    assert "permissions:\n      contents: read\n    outputs:" in job
+    assert "nano: ${{ steps.plan.outputs.nano }}" in job
     assert 'python -I "$PIPELINE" plan > "$RUNNER_TEMP/plan.txt"' in job
     assert 'echo "model=$INPUT_MODEL" >> "$GITHUB_OUTPUT"' in job
-    # The token that may start a run is in the dispatch step alone, never
-    # where pip and the pipeline run.
-    steps = job.split("      - ")
-    holding = [step for step in steps if "GH_TOKEN" in step]
-    assert len(holding) == 2 and not any("python" in step or "pip" in step for step in holding)
-    assert "gh workflow run bench.yml --ref main -f model=nano" in holding[1]
-    assert "steps.covered.outputs.dispatch == 'true'" in holding[1]
     assert ".measured.commit" in job and "fetch --quiet --no-tags --depth=1 origin \"$measured\"" in job
-    jobs = _jobs(BENCH)
     assert all("plan" in re.search(r"needs: (.+)", jobs[n]).group(1)
                for n in ("build", "nano-build", "reproduce", "capture", "parity", "score", "propose", "supersede"))
+    # Nothing the full model's run does waits for the nano dispatch.
+    assert not any("nano-dispatch" in re.search(r"needs: (.+)", body).group(1)
+                   for name, body in jobs.items() if name != "nano-dispatch" and "needs:" in body)
+
+
+def test_the_nano_dispatch_job_alone_may_start_a_run_and_only_when_nano_is_due():
+    job = _jobs(BENCH)["nano-dispatch"]
+    assert "    needs: plan\n" in job and "if: ${{ needs.plan.outputs.nano == 'true' }}" in job
+    assert "actions: write" in job and "pull-requests: read" in job and "secrets." not in job
+    assert sum("actions: write" in body for body in _jobs(BENCH).values()) == 1
+    # The token is where gh runs, never where pip and the pipeline run.
+    steps = job.split("      - ")
+    holding = [step for step in steps if "GH_TOKEN" in step]
+    assert len(holding) == 2 and not any("python" in step or "pip " in step for step in holding)
+    assert "gh workflow run bench.yml --ref main -f model=nano" in holding[1]
+    assert "steps.covered.outputs.dispatch == 'true'" in holding[1]
 
 
 def test_a_nano_run_captures_with_the_built_model_and_writes_published_bench_nano():

@@ -644,9 +644,17 @@ def cmd_plan(args: argparse.Namespace) -> None:
 def cmd_nano_covered(args: argparse.Namespace) -> None:
     """Whether a due nano run is dispatched (`plan.nano_covered`), as a
     `dispatch=true|false` line for $GITHUB_OUTPUT; the reason it is not
-    goes to stderr."""
-    prs = json.loads(args.prs.read_text(encoding="utf-8"))
-    runs = json.loads(args.runs.read_text(encoding="utf-8"))
+    goes to stderr. When the open PRs or runs could not be read (a file
+    missing or not a JSON list), it is dispatched: a duplicate run costs
+    time, a missed one a measurement."""
+    try:
+        prs, runs = (json.loads(f.read_text(encoding="utf-8")) for f in (args.prs, args.runs))
+    except (OSError, ValueError) as e:
+        prs = runs = None
+        print(f"the open nano numbers PRs and runs could not be read ({e}): dispatching", file=sys.stderr)
+    if not isinstance(prs, list) or not isinstance(runs, list):
+        print("dispatch=true")
+        return
     reason = plan.nano_covered(views.ROOT, prs, runs)
     if reason is not None:
         print(f"nullpii-nano is due but not dispatched: {reason}", file=sys.stderr)

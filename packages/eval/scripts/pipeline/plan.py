@@ -139,10 +139,12 @@ def nano_covered(root: Path, prs: list[dict], runs: list[dict]) -> str | None:
             return False
 
     for pr in prs:
-        measured = pr.get("measured") or {}
-        if same(measured.get("model"), measured.get("nullpii")):
+        measured = pr.get("measured") if isinstance(pr, dict) else None
+        if isinstance(measured, dict) and same(measured.get("model"), measured.get("nullpii")):
             return f"open nano numbers PR #{pr.get('number')} ({pr.get('branch')}) measured this build"
     for run in runs:
+        if not isinstance(run, dict):
+            continue
         try:
             model = models.nano_pins_of(run["pins"]).identity
         except (KeyError, TypeError, AttributeError, models.ModelError):

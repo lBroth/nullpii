@@ -281,6 +281,16 @@ def test_nano_covered_prints_whether_to_dispatch_and_why_not(tmp_path, capsys, m
     assert out.out == "dispatch=false\n" and "not dispatched: open nano numbers PR #7" in out.err
 
 
+@pytest.mark.parametrize("prs, runs", [(None, "[]"), ("[]", None), ("", "[]"), ("{}", "[]")])
+def test_nano_covered_dispatches_when_the_prs_and_runs_could_not_be_read(tmp_path, capsys, monkeypatch, prs, runs):
+    for name, content in (("prs.json", prs), ("runs.json", runs)):
+        if content is not None:
+            (tmp_path / name).write_text(content)
+    monkeypatch.setattr("pipeline.plan.nano_covered", lambda root, prs, runs: "covered")
+    bench_pipeline.main(["nano-covered", "--prs", str(tmp_path / "prs.json"), "--runs", str(tmp_path / "runs.json")])
+    assert capsys.readouterr().out == "dispatch=true\n"
+
+
 def test_with_no_nano_run_published_everything_is_new(tmp_path, monkeypatch):
     monkeypatch.setattr(models, "NANO", dataclasses.replace(models.NANO, published=tmp_path / "none"))
     report = tmp_path / "report.md"

@@ -21,10 +21,11 @@ This policy covers the Jira app **nullpii for Jira**, provided by Simone Bellano
 
 | Data | Why | Where it is kept |
 |---|---|---|
-| Summary and description of issues in the projects you turn on, and of issues the Rovo action reads. Jira also sends the app events for other projects; it reads no text from them and notes only the ids of issues that move. | To find and replace personal data and secrets | Only in memory, during the scan |
-| The text before each replacement ("originals") | So the admins you choose can see it | Encrypted Forge storage on your site |
+| Summary and description of issues in the projects you turn on, and of issues the Rovo action reads. Jira's events for other projects carry an issue's summary; the app ignores it and notes only the ids of issues that move. | To find and replace personal data and secrets | Only in memory, during the scan |
+| The text before each replacement ("originals") | So the admins you choose can see it | Encrypted Forge storage, hosted by Atlassian in your site's region |
 | Scan records: counts, positions, a hash of the text, time | To show findings and skip text already scanned | Forge storage, and the `nullpii-findings` issue property |
 | Issue and project ids | To delete originals when Jira deletes the issue | Forge storage |
+| Settings: on or off, the chosen project ids, the kinds of data, who can see originals | To scan what your Jira admin chose | Forge storage |
 | The user's Jira permissions | To decide who can see originals | Checked with Jira, not kept |
 
 The app does not read comments or attachments. It does not keep user names, emails or account ids.
@@ -53,7 +54,7 @@ All of it is in Atlassian Forge, in the same region as your Jira site ([data res
 
 ## Your rights
 
-Your organization owns the data and it stays on your site. To delete it, delete the issue or uninstall the app. For personal data in your Jira, ask your Jira admin. For this policy, write to [brothlittle@gmail.com](mailto:brothlittle@gmail.com).
+Your organization owns the data and it stays in Atlassian. To delete it, delete the issue or uninstall the app. For personal data in your Jira, ask your Jira admin. For this policy, write to [brothlittle@gmail.com](mailto:brothlittle@gmail.com).
 
 If you write to us on GitHub, GitHub's own privacy terms apply. Never post real personal data there.
 

@@ -7,7 +7,7 @@ description: How to get help with nullpii for Jira and how to report a security 
 
 # Support: nullpii for Jira
 
-The app is free and open source. Support runs on GitHub.
+The app is free; its source code is under Apache-2.0. Support runs on GitHub.
 
 | You want to | Go to |
 |---|---|

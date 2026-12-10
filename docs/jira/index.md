@@ -7,11 +7,11 @@ description: Finds personal data and secrets in Jira issues and replaces them wi
 
 # nullpii for Jira
 
-Finds personal data and secrets in Jira issues and replaces them with placeholders like `[PERSON]`, `[EMAIL]` or `[SECRET]`. It runs inside Atlassian, so your issue text never leaves it. Free and open source.
+Finds personal data and secrets in Jira issues and replaces them with placeholders like `[PERSON]`, `[EMAIL]` or `[SECRET]`. It runs inside Atlassian, so your issue text never leaves it. Free; its source code is under Apache-2.0.
 
 - **Runs** inside Atlassian Forge, model included. It calls nothing outside Atlassian.
 - **Scans** the summary and description of issues in the projects you pick. The Rovo action also masks any issue someone asks it about.
-- **Keeps the originals** encrypted on your site. By default, project admins can see them.
+- **Keeps the originals** encrypted in Forge storage, in your site's region. By default, project admins can see them.
 
 ## Get started
 

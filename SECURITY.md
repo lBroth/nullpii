@@ -15,7 +15,7 @@ Report it the same way. Flaws in the Jira app are fixed within the deadlines of 
 | Medium (4.0 to 6.9) | 12 weeks |
 | Low (below 4.0) | 25 weeks |
 
-The app runs on Atlassian Forge and calls nothing outside Atlassian. It keeps the originals encrypted on the customer's site, visible only to the admins they choose. Jira's History tab still holds the old text.
+The app runs on Atlassian Forge and calls nothing outside Atlassian. It keeps the originals encrypted in Forge storage, in the customer's site region, visible only to the admins they choose. Jira's History tab still holds the old text.
 
 ## What nullpii protects
 

@@ -61,7 +61,7 @@ nullpii runs these files with its own tokenizer and decoder. Loading them with t
 
 ## Results
 
-These numbers are for nullpii as a whole running this model: the model plus the recognizers and filters. They come from the same benchmark as nullpii's, measured on CPU by the benchmark pipeline on a local machine, on every minor release. The method is in [METHOD.md](https://lbroth.github.io/nullpii/method).
+These numbers are for nullpii as a whole running this model: the model plus the recognizers and filters. They come from the same benchmark as nullpii's, measured on CPU by the benchmark pipeline on a local machine, on every minor release, with the native ONNX Runtime for Node.js (`onnxruntime-node`). The Jira app runs the model on ONNX Runtime for the web (WebAssembly); METHOD records how often the two find the same spans on a sample. The method is in [METHOD.md](https://lbroth.github.io/nullpii/method).
 
 <!-- card-ab1:begin -->
 - nullpii-nano has not been measured by the benchmark pipeline yet.

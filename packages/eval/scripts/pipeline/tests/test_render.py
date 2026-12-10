@@ -502,7 +502,8 @@ def test_a_nano_render_writes_its_own_bench_and_only_the_nano_regions(tmp_path):
     render.render(run, published, root, models.NANO)
     after = _regions(root)
     changed = {key for key in before if before[key] != after[key]}
-    assert changed == {(rel, n) for rel, names in docs.NANO_REGIONS.items() for n in names}
+    # The parity region reads its own file, which no render writes.
+    assert changed == {(rel, n) for rel, names in docs.NANO_REGIONS.items() for n in names} - {(docs.METHOD, "nano-parity")}
     assert (_digest(root / docs.FIGURES) if (root / docs.FIGURES).exists() else {}) == figures
     for rel in compare.expected_files():
         assert (published / rel).read_bytes() == (run / rel).read_bytes()

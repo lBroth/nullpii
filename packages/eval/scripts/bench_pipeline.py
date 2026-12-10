@@ -77,8 +77,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from pipeline import (  # noqa: E402
-    artifact, build, capture, card, compare, frozen, latency, models, parts, proposal, recipe, render, reproduce,
-    settings, texts, views,
+    artifact, build, capture, card, compare, frozen, latency, models, parity, parts, proposal, recipe, render,
+    reproduce, settings, texts, views,
 )
 from pipeline.parts import Shard  # noqa: E402
 from pipeline.prose import RenderError  # noqa: E402
@@ -360,6 +360,40 @@ def cmd_run(args: argparse.Namespace) -> None:
     _score(work, f)
 
 
+# nullpii-nano on the Forge runtime against the native one --------------------------
+
+def cmd_parity(args: argparse.Namespace) -> None:
+    """The first `--limit` texts of each AB-1 and R3 set captured through
+    the native dist and the Forge runtime's, their spans compared
+    (`parity.py`), the counts written to `--out`."""
+    _refuse_model_env()
+    if args.limit < 1:
+        raise SystemExit("parity: --limit takes 1 or more")
+    if args.work.exists() and any(args.work.iterdir()):
+        raise SystemExit(f"parity: {args.work} is not empty: give a new --work")
+    args.model = models.NANO.key
+    measured = _measured(args)
+    f = frozen.verify(args.frozen, only=frozen.SETS)
+    dirs: dict[str, list[Path]] = {}
+    for side, dist in ((parity.NATIVE, args.native), (parity.WASM, args.wasm)):
+        work = Work(args.work / side)
+        side_args = argparse.Namespace(**{**vars(args), "dist": dist, "shard": None, "resume": False, "threads": None})
+        for group in parity.GROUPS:
+            _capture_part(work, group, f, side_args)
+        dirs[side] = [work.part(group, args.preset, parts.WHOLE) for group in parity.GROUPS]
+    try:
+        sets = parity.compare(dirs[parity.NATIVE], dirs[parity.WASM])
+    except parity.ParityError as e:
+        raise SystemExit(f"parity: {e}") from e
+    record = {"model": measured["model"], "nullpii": measured["nullpii"], "cpu": measured["cpu"],
+              "preset": args.preset, "limit": args.limit, "sets": sets}
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    t = parity.totals(sets)
+    print(f"parity: the same spans in {t['identical']} of {t['texts']} texts; spans found only natively"
+          f" {t['only_native']}, only on WebAssembly {t['only_wasm']}; written to {args.out}")
+
+
 def missing_captures(work: Work, assembled: parts.Assembled) -> list[str]:
     """The captures `score` needs that are not there: a group in a preset
     with no part at all, and the recognizer pack's spans."""
@@ -610,6 +644,21 @@ def _add_run(sub: argparse._SubParsersAction) -> None:
     s.add_argument("--limit", type=int, help="dry runs only: the first N texts of each set; captured, never scored")
 
 
+def _add_parity(sub: argparse._SubParsersAction) -> None:
+    s = sub.add_parser("parity")
+    s.add_argument("--frozen", type=_path, required=True)
+    s.add_argument("--work", type=_path, required=True, help="a new directory")
+    s.add_argument("--native", type=_path, required=True, help="the core's dist/ (onnxruntime-node)")
+    s.add_argument("--wasm", type=_path, required=True,
+                   help="the Forge runtime's dist (packages/atlassian-forge/scripts/bench-dist.mjs's out)")
+    s.add_argument("--model-dir", type=_path, required=True,
+                   help="the directory of the nano model, checked against nano-model.json")
+    s.add_argument("--preset", choices=settings.PRESETS, default=DEFAULT_PRESET)
+    s.add_argument("--limit", type=int, default=parity.DEFAULT_LIMIT, help="the first N texts of each set")
+    s.add_argument("--out", type=_path, default=parity.PARITY,
+                   help="where the counts go (default: published-bench/nano/parity.json, which METHOD renders)")
+
+
 def _add_compare(sub: argparse._SubParsersAction) -> None:
     s = sub.add_parser("compare")
     s.add_argument("--new", type=_path, required=True)
@@ -650,6 +699,7 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--work", type=_path, required=True)
     _add_capture(sub)
     _add_run(sub)
+    _add_parity(sub)
     s = sub.add_parser("score")
     s.add_argument("--frozen", type=_path, required=True)
     s.add_argument("--work", type=_path, required=True)
@@ -681,7 +731,7 @@ def parser() -> argparse.ArgumentParser:
 
 
 COMMANDS = {
-    "fetch": cmd_fetch, "reproduce": cmd_reproduce, "capture": cmd_capture, "run": cmd_run,
+    "fetch": cmd_fetch, "reproduce": cmd_reproduce, "capture": cmd_capture, "run": cmd_run, "parity": cmd_parity,
     "score": cmd_score, "reference": cmd_reference, "compare": cmd_compare, "render": cmd_render,
     "propose": cmd_propose, "measured-differs": cmd_measured_differs, "model-card": cmd_model_card,
     "latency-run": cmd_latency_run,

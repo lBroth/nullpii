@@ -6,10 +6,12 @@ import dataclasses
 import hashlib
 import json
 import re
+from pathlib import Path
 
 import pytest
 
-from pipeline import build, capture, models, parts, settings, views
+from pipeline import build, capture, docs, models, parity, parts, settings, views
+from pipeline.prose import RenderError
 from pipeline.tests.test_cli import _value, bench_pipeline, children  # noqa: F401 - the fixture
 
 BENCH = views.ROOT / ".github" / "workflows" / "bench.yml"
@@ -145,3 +147,67 @@ def test_private_paths_inside_the_repository_are_refused(tmp_path, children, com
     work = [] if command == "fetch" else ["--work", paths["--work"]]
     with pytest.raises(SystemExit, match=f"{which} .* is inside the repository"):
         bench_pipeline.main([command, "--frozen", paths["--frozen"], *work, *extra.get(command, [])])
+
+
+# The Forge runtime against the native one -----------------------------------------
+
+def _parity(tmp_path, model_dir, *args):
+    return bench_pipeline.main(["parity", "--frozen", str(tmp_path / "frozen"), "--work", str(tmp_path / "pw"),
+                                "--native", str(tmp_path / "native"), "--wasm", str(tmp_path / "wasm"),
+                                "--model-dir", str(model_dir), "--out", str(tmp_path / "parity.json"), *args])
+
+
+def test_parity_captures_both_dists_and_counts_the_texts_with_the_same_spans(tmp_path, children, nano_dir, monkeypatch):
+    model_dir, pins = nano_dir
+    record = capture.run
+
+    def wasm_finds_one_more(args, cwd=settings.EVAL):
+        out = record(args, cwd)
+        if _value(args, "--dist") == str(tmp_path / "wasm") and "--checkpoints" in args:
+            first = sorted(Path(_value(args, "--checkpoints")).glob("*.jsonl"))[0]
+            rows = [json.loads(line) for line in first.read_text().splitlines()]
+            rows[0]["spans"] = [[0, 1, "private_date"]]
+            first.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        return out
+    monkeypatch.setattr(capture, "run", wasm_finds_one_more)
+    _parity(tmp_path, model_dir, "--limit", "2")
+    dists = {_value(c, "--dist") for c in _model_children(children)}
+    assert dists == {str(tmp_path / "native"), str(tmp_path / "wasm")}
+    assert all(_value(c, "--model-dir") == str(model_dir) for c in _model_children(children))
+    out = json.loads((tmp_path / "parity.json").read_text())
+    assert out["model"] == pins.identity and out["limit"] == 2 and out["preset"] == "default"
+    t = parity.totals(out["sets"])
+    assert t["texts"] == t["identical"] + 2 and t["only_wasm"] == 2 and t["only_native"] == 0
+
+
+def test_parity_refuses_a_work_directory_that_is_not_new(tmp_path, children, nano_dir):
+    (tmp_path / "pw").mkdir()
+    (tmp_path / "pw" / "x").write_text("")
+    with pytest.raises(SystemExit, match="is not empty"):
+        _parity(tmp_path, nano_dir[0])
+
+
+def test_parity_compares_the_same_texts_only(tmp_path):
+    a, b = tmp_path / "a", tmp_path / "b"
+    for d, idx in ((a, (0, 1)), (b, (0, 2))):
+        d.mkdir()
+        (d / "t-s.jsonl").write_text("".join(json.dumps({"idx": i, "spans": []}) + "\n" for i in idx))
+    with pytest.raises(parity.ParityError, match="different texts"):
+        parity.compare([a], [b])
+
+
+def test_a_parity_record_of_another_build_is_refused(tmp_path):
+    (tmp_path / "p.json").write_text(json.dumps({"model": "lBroth/nullpii-nano@sha256:old", "nullpii": "0.6.0",
+                                                 "cpu": "c", "preset": "default", "limit": 1, "sets": {}}))
+    with pytest.raises(RenderError, match="not the pinned"):
+        parity.load(views.ROOT, tmp_path / "p.json")
+
+
+def test_method_renders_the_parity_record(tmp_path, monkeypatch):
+    identity = models.NANO.pins(views.ROOT).identity
+    counts = {"texts": 20, "identical": 19, "spans_native": 30, "spans_wasm": 31, "only_native": 0, "only_wasm": 1}
+    (tmp_path / "p.json").write_text(json.dumps({"model": identity, "nullpii": "0.6.0", "cpu": "a CPU",
+                                                 "preset": "default", "limit": 20, "sets": {"nullpii-default-a": counts}}))
+    monkeypatch.setattr(parity, "PARITY", tmp_path / "p.json")
+    text = docs.method_parity(views.load(views.ROOT / "packages" / "eval" / "published-bench"))
+    assert "in 19 of 20 texts" in text and "1 only on WebAssembly" in text and "| nullpii-default-a | 20 | 19 | 30 / 31 |" in text

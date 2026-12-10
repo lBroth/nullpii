@@ -15,7 +15,7 @@ from collections.abc import Callable
 from pipeline import blocks_ab1 as ab1
 from pipeline import blocks_latency as lat
 from pipeline import blocks_r3 as r3
-from pipeline import compare, latency, nano, views
+from pipeline import compare, latency, nano, parity, views
 from pipeline.prose import f3, pct
 
 Block = Callable[[views.Bench], str]
@@ -356,6 +356,29 @@ def method_nano(b: views.Bench) -> str:
             " [`published-bench/nano/`](https://github.com/lBroth/nullpii/blob/main/packages/eval/published-bench/nano).")
 
 
+def method_parity(b: views.Bench) -> str:
+    """The Forge runtime against the native one (`parity.py`), or that the
+    check was not run."""
+    record = parity.load(views.ROOT)
+    if record is None:
+        return ("The check that the Forge runtime finds the same spans as the native one (`bench_pipeline.py parity`)"
+                " has not been run on this build of nullpii-nano yet.")
+    t = parity.totals(record["sets"])
+    lines = [
+        f"The Jira app runs nullpii-nano on onnxruntime-web (WebAssembly), the benchmark on the native onnxruntime-node."
+        f" On the first {record['limit']} texts of each AB-1 and R3 set, {r3.CONFIG_WORDS[record['preset']]}, the two"
+        f" found the same spans (start, end and label) in {t['identical']:,} of {t['texts']:,} texts;"
+        f" {t['only_native']:,} spans were found only natively and {t['only_wasm']:,} only on WebAssembly"
+        f" (nullpii {record['nullpii']}, {record['cpu']}).",
+        "",
+        "| Set | Texts | Same spans | Spans, native / WebAssembly |",
+        "|---|---|---|---|",
+    ]
+    lines += [f"| {name} | {c['texts']:,} | {c['identical']:,} | {c['spans_native']:,} / {c['spans_wasm']:,} |"
+              for name, c in record["sets"].items()]
+    return "\n".join(lines)
+
+
 def card_nano(b: views.Bench) -> str:
     head = (f"{NANO_LINK} is a copy of this model with 4-bit weights and a 43,000-piece vocabulary, for hosts where"
             " 1.2 GB is too much.")
@@ -426,6 +449,7 @@ BLOCKS: dict = {
         "piimb": method_piimb,
         "latency-method": method_latency,
         "nano": method_nano,
+        "nano-parity": method_parity,
         "limits": method_limits,
     },
     MODEL_CARD: {
@@ -444,7 +468,7 @@ BLOCKS: dict = {
 # The regions `render --model nano` writes: those that read nullpii-nano's run.
 NANO_REGIONS = {
     README: ("nano",),
-    METHOD: ("nano",),
+    METHOD: ("nano", "nano-parity"),
     MODEL_CARD: ("card-nano",),
     MODEL_CARD_NANO: tuple(BLOCKS[MODEL_CARD_NANO]),
 }

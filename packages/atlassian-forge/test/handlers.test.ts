@@ -961,6 +961,20 @@ describe('the settings', () => {
     expect(jira.summary).toBe(ORIGINAL.summary);
   });
 
+  it('leave an issue moved to another project while the model ran unedited', async () => {
+    configure({ allProjects: false, projectIds: ['10000'] });
+    jira.duringScan = () => {
+      jira.duringScan = null;
+      jira.projectId = '20000';
+    };
+    await scanWithId();
+    // The originals were written, then put back as they were: no edit, none kept.
+    expect(jira.writes).not.toContain('edit');
+    expect(records()).toBeUndefined();
+    expect(jira.summary).toBe(ORIGINAL.summary);
+    expect(logs).toContain('not redacted SUP-1: the issue moved during the scan');
+  });
+
   it('queue a scan again when the kinds changed while the model ran', async () => {
     jira.duringScan = () => {
       jira.duringScan = null;

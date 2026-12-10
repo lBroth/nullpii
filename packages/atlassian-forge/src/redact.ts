@@ -188,9 +188,12 @@ async function writeOnce(
   previous: readonly OriginalsRecord[],
 ): Promise<EditResult> {
   // Jira has no conditional edit: reading late narrows the window for overwriting a user's edit.
-  if (!sameContent(await readIssue(issueKey), issue)) {
+  // A move to another project during the scan stops it too: that project's settings were not checked.
+  const fresh = await readIssue(issueKey);
+  if (!sameContent(fresh, issue) || fresh.projectId !== issue.projectId) {
     await saveOriginals(issue.id, previous);
-    console.info(`not redacted ${issueKey}: the issue changed during the scan`);
+    const what = fresh.projectId === issue.projectId ? 'changed' : 'moved';
+    console.info(`not redacted ${issueKey}: the issue ${what} during the scan`);
     return { status: 0, issue: null };
   }
   const result = await writeRedaction(issueKey, plan.edit, text);

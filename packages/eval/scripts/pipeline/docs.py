@@ -345,7 +345,7 @@ def nano_table(b: views.Bench) -> str:
         return f"{nano_build()} {nano.NOT_MEASURED}"
     lines = [
         f"{nano_build()} Measured on the same sets, on the CPU ({', '.join(n.measured.get('cpus', []))}), by a run"
-        " of the benchmark pipeline on a local machine:",
+        " of the benchmark pipeline:",
         "",
         f"| What | nullpii {b.version} | nullpii-nano, nullpii {n.version} |",
         "|---|---|---|",

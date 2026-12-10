@@ -11,9 +11,10 @@ a measurement names it `<repository>@sha256:<digest>`, the digest of its
 sorted `name:sha256` lines, which changes whenever a file does.
 
 A measurement of FULL counts for the release of the very version it
-measured (bench.yml re-measures every version). NANO is measured by hand
-on a local machine, on minor releases only, so its measurement counts for
-every release of the same major.minor."""
+measured (bench.yml re-measures every version). NANO is measured on
+updates only (bench.yml's nano runs: a new major.minor, or a new build),
+never on a patch, so its measurement counts for every release of the same
+major.minor."""
 from __future__ import annotations
 
 import hashlib

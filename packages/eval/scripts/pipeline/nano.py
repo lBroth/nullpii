@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """nullpii-nano's published run: `published-bench/nano/`, which
-`render --model nano` writes from a run measured on a local machine
-(`bench_pipeline.py run --model nano`), never by bench.yml.
+`render --model nano` writes from a nano run: bench.yml's (`model:
+nano`), or, as a fallback, `bench_pipeline.py run --model nano` on a local
+machine.
 
 Every render reads it whatever outputs it renders, as it reads the
 latency, so the nano regions of the docs always say what it holds, and

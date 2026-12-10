@@ -36,6 +36,19 @@ name: bench
 # meet), so merging one starts no run. Worse numbers wait for the owner:
 # bench-approval.yml. A newer run closes older open numbers PRs. Latency is
 # never measured here.
+#
+# nullpii-nano, the Jira app's model, has runs of its own (`model: nano`):
+# the same parts, scorers and numbers PR, on the model
+# .github/actions/nano-build builds from nano-model.json's pinned inputs
+# (as release.yml does), loaded with --model-dir, into
+# packages/eval/published-bench/nano/, on a `bench/nano-run-<id>` branch.
+# A nano run also checks the Forge runtime (onnxruntime-web) against the
+# native one on a sample (`parity`) and commits its counts in the same PR.
+# The `plan` job decides: a push re-measures the full model as before, and
+# dispatches a nano run only on updates (nano-model.json changed, or
+# package.json's major.minor is not the one published-bench/nano/
+# measured), never on a patch. `bench_pipeline.py run --model nano` on a
+# local machine is the fallback.
 
 on:
   push:
@@ -53,6 +66,8 @@ on:
       - 'packages/eval/src/**'
       - 'packages/eval/requirements-pipeline.txt'
       - '.github/workflows/bench.yml'
+      # nullpii-nano's pins: a change measures nullpii-nano alone (`plan`).
+      - 'packages/atlassian-forge/nano-model.json'
       # Tests, the approval gate and the release's model card change no
       # number.
       - '!packages/eval/scripts/**/tests/**'
@@ -60,15 +75,22 @@ on:
       - '!packages/eval/scripts/pipeline/card.py'
   # From main only (each job checks it): a run proposes main's numbers.
   workflow_dispatch:
+    inputs:
+      model:
+        description: 'The model to measure: full (the one the library pins) or nano (nullpii-nano, the Jira app''s)'
+        type: choice
+        options: [full, nano]
+        default: full
 
 # Each job grants itself what it needs.
 permissions: {}
 
-# Two runs of a ref never overlap: a new one waits for the running one
-# (GitHub keeps only the latest waiting run), and a dispatch on another
-# branch, which skips every job, never takes main's place in the queue.
+# Two runs of a ref and a model never overlap: a new one waits for the
+# running one (GitHub keeps only the latest waiting run), and a dispatch on
+# another branch, which skips every job, never takes main's place in the
+# queue. A nano run never waits behind, or replaces, a full one.
 concurrency:
-  group: bench-${{ github.ref }}
+  group: bench-${{ github.ref }}-${{ inputs.model || 'full' }}
   cancel-in-progress: false
 
 env:
@@ -83,14 +105,68 @@ env:
   # The tests' and the build's CPU runtime: onnxruntime-node's install
   # script would only fetch its CUDA libraries.
   ONNXRUNTIME_NODE_INSTALL: skip
-  NUMBERS_BRANCH: bench/run-${{ github.run_id }}
 
 jobs:
-  build:
-    name: build nullpii and fetch its model
+  plan:
+    # Which model this run measures: a dispatch's `model`; on a push, the
+    # full model when a changed file is on its filter (the push paths
+    # without nano-model.json, `plan.py`), else none. nullpii-nano is
+    # measured in a run of its own, which this job dispatches on updates
+    # only: nano-model.json changed, or package.json's major.minor is not
+    # the one published-bench/nano/ measured (a patch bump never is).
+    name: which model to measure
     # The frozen inputs' token exists in this repository only, and a run
     # measures main.
     if: ${{ github.repository == 'lBroth/nullpii' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write  # dispatch nullpii-nano's own run
+    outputs:
+      model: ${{ steps.plan.outputs.model }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --require-hashes -r "$PIPELINE_REQUIREMENTS"
+      - name: Decide, and dispatch nullpii-nano's run when it is due
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_MODEL: ${{ inputs.model }}
+          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [ "$EVENT" = workflow_dispatch ]; then
+            echo "model=$INPUT_MODEL" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The push's changed files; unknown (a new branch, a history the
+          # runner cannot fetch) re-measures the full model.
+          changed=()
+          if [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]] && [[ ! "$BEFORE" =~ ^0+$ ]] \
+            && git fetch --quiet --no-tags --depth=1 origin "$BEFORE"; then
+            git diff --name-only "$BEFORE" "$GITHUB_SHA" > "$RUNNER_TEMP/changed.txt"
+            changed=(--changed "$RUNNER_TEMP/changed.txt")
+          fi
+          python -I "$PIPELINE" plan "${changed[@]}" > "$RUNNER_TEMP/plan.txt"
+          cat "$RUNNER_TEMP/plan.txt"
+          if grep -qx 'nano=true' "$RUNNER_TEMP/plan.txt"; then
+            gh workflow run bench.yml --ref main -f model=nano
+            echo "nullpii-nano is due: its run is dispatched" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          if grep -qx 'full=true' "$RUNNER_TEMP/plan.txt"; then model=full; else model=none; fi
+          echo "model=$model" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build nullpii and fetch its model
+    needs: plan
+    if: ${{ needs.plan.outputs.model != 'none' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -122,6 +198,7 @@ jobs:
       - run: npm run build
       - name: The model the library pins
         id: model
+        if: ${{ needs.plan.outputs.model == 'full' }}
         run: |
           # shellcheck disable=SC2016 # the script is JavaScript, quoted for the shell
           node --input-type=module -e '
@@ -136,11 +213,13 @@ jobs:
             appendFileSync(process.env.GITHUB_OUTPUT, `ref=${ref}\ndir=${dir}\n`);
           '
       - name: Restore the cached model
+        if: ${{ needs.plan.outputs.model == 'full' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.model.outputs.dir }}
           key: nullpii-bench-model-${{ steps.model.outputs.ref }}
       - name: Fetch the pinned model as a user's install does
+        if: ${{ needs.plan.outputs.model == 'full' }}
         run: node bin/nullpii.mjs prefetch --backend cpu
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -149,11 +228,29 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  nano-build:
+    # nullpii-nano from its pinned inputs, exactly as release.yml builds it
+    # (the shared action fails unless every file is the pinned one). No
+    # secret: the files go to the capture and parity jobs as an artifact.
+    name: build nullpii-nano
+    needs: plan
+    if: ${{ needs.plan.outputs.model == 'nano' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/nano-build
+
   reproduce:
     # The scorers, the recipe and the frozen inputs still give every
     # published output: a change found later comes from nullpii.
     name: the published run reproduces
-    if: ${{ github.repository == 'lBroth/nullpii' && github.ref == 'refs/heads/main' }}
+    needs: plan
+    if: ${{ needs.plan.outputs.model != 'none' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     environment: bench
@@ -176,8 +273,9 @@ jobs:
       - run: python -I "$PIPELINE" reproduce --frozen "$RUNNER_TEMP/frozen" --work "$RUNNER_TEMP/work"
 
   capture:
-    name: capture ${{ matrix.group }} ${{ matrix.preset }} ${{ matrix.shard }}
-    needs: build
+    name: capture ${{ needs.plan.outputs.model }} ${{ matrix.group }} ${{ matrix.preset }} ${{ matrix.shard }}
+    needs: [plan, build, nano-build]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.nano-build.result == 'success' || (needs.plan.outputs.model == 'full' && needs.nano-build.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     # Each part holds about 5M characters: about 20 minutes at a laptop
     # CPU's 25 s per 100,000 characters, so a runner many times slower
@@ -188,6 +286,7 @@ jobs:
       contents: read
     env:
       XDG_CACHE_HOME: ${{ github.workspace }}/.nullpii-bench-cache
+      MODEL: ${{ needs.plan.outputs.model }}
     strategy:
       # A failed part is re-run alone ("Re-run failed jobs"); the others'
       # artifacts are kept.
@@ -250,15 +349,22 @@ jobs:
           name: dist
           path: dist
       - name: Restore the cached model
-        if: ${{ matrix.group != 'recognizers' }}
+        if: ${{ needs.plan.outputs.model == 'full' && matrix.group != 'recognizers' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ needs.build.outputs.model-dir }}
           key: nullpii-bench-model-${{ needs.build.outputs.model-ref }}
       # Checks every file's hash, and downloads the model if the cache missed.
       - name: Fetch the pinned model as a user's install does
-        if: ${{ matrix.group != 'recognizers' }}
+        if: ${{ needs.plan.outputs.model == 'full' && matrix.group != 'recognizers' }}
         run: node bin/nullpii.mjs prefetch --backend cpu
+      # The capture checks every file against nano-model.json's pins.
+      - name: The nullpii-nano nano-build built
+        if: ${{ needs.plan.outputs.model == 'nano' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nano-model
+          path: ${{ runner.temp }}/nano
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
@@ -278,8 +384,10 @@ jobs:
         run: |
           part=()
           if [ "$GROUP" != recognizers ]; then part=(--preset "$PRESET" --shard "$SHARD"); fi
+          model=(--model "$MODEL")
+          if [ "$MODEL" = nano ]; then model+=(--model-dir "$RUNNER_TEMP/nano"); fi
           python -I "$PIPELINE" capture --frozen "$RUNNER_TEMP/frozen" --work "$RUNNER_TEMP/work" \
-            --dist "$GITHUB_WORKSPACE/dist" --group "$GROUP" "${part[@]}"
+            --dist "$GITHUB_WORKSPACE/dist" --group "$GROUP" "${part[@]}" "${model[@]}"
           if [ "$GROUP" = recognizers ]; then
             echo "name=recognizers" >> "$GITHUB_OUTPUT"
             echo "path=$RUNNER_TEMP/work/recognizers/" >> "$GITHUB_OUTPUT"
@@ -297,14 +405,81 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  parity:
+    # nullpii-nano's spans on the Forge runtime (onnxruntime-web, built here
+    # from packages/atlassian-forge, as the Jira app runs it) against the
+    # native runtime the captures use, on the first texts of each AB-1 and
+    # R3 set (`bench_pipeline.py parity`). Its counts, never a text, go to
+    # published-bench/nano/parity.json in the numbers PR.
+    name: nullpii-nano on the Forge runtime against native
+    needs: [plan, build, nano-build]
+    if: ${{ needs.plan.outputs.model == 'nano' }}
+    runs-on: ubuntu-24.04
+    # One WebAssembly thread on a few hundred texts.
+    timeout-minutes: 240
+    environment: bench
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: ${{ needs.build.outputs.npm-key }}
+      - run: npm ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nano-model
+          path: ${{ runner.temp }}/nano
+      - name: The core on the Forge runtime (scripts/bench-dist.mjs)
+        working-directory: packages/atlassian-forge
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+          node scripts/bench-dist.mjs ../../dist dist "$RUNNER_TEMP/wasm-dist"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --require-hashes -r "$PIPELINE_REQUIREMENTS"
+      - name: Download and check the frozen sets
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          [ -n "$HF_TOKEN" ] || { echo "::error::the HF_TOKEN secret of the bench environment is not set (read access to lBroth/nullpii-bench-private)"; exit 1; }
+          HF_HOME="$RUNNER_TEMP/hf-home" python -I "$PIPELINE" fetch --frozen "$RUNNER_TEMP/frozen" --download --sets-only
+      - name: Compare the spans of both runtimes
+        run: |
+          python -I "$PIPELINE" parity --frozen "$RUNNER_TEMP/frozen" --work "$RUNNER_TEMP/parity-work" \
+            --native "$GITHUB_WORKSPACE/dist" --wasm "$RUNNER_TEMP/wasm-dist" --model-dir "$RUNNER_TEMP/nano" \
+            --out "$RUNNER_TEMP/parity/parity.json"
+      # Counts per set only: never W/texts/ or the frozen copy.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nano-parity
+          path: ${{ runner.temp }}/parity/parity.json
+          if-no-files-found: error
+          retention-days: 30
+
   score:
     name: score and compare with published-bench
-    needs: [capture, reproduce]
+    needs: [plan, capture, reproduce, parity]
+    if: ${{ !cancelled() && needs.capture.result == 'success' && needs.reproduce.result == 'success' && (needs.parity.result == 'success' || (needs.plan.outputs.model == 'full' && needs.parity.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     environment: bench
     permissions:
       contents: read
+    env:
+      MODEL: ${{ needs.plan.outputs.model }}
     outputs:
       compare: ${{ steps.compare.outputs.code }}
       relabel: ${{ steps.relabel.outputs.due }}
@@ -346,7 +521,7 @@ jobs:
         id: compare
         run: |
           set +e
-          python -I "$PIPELINE" compare --new "$RUNNER_TEMP/work/out" --published-bench \
+          python -I "$PIPELINE" compare --new "$RUNNER_TEMP/work/out" --published-bench --model "$MODEL" \
             --frozen "$RUNNER_TEMP/frozen" --report "$RUNNER_TEMP/report.md" > /dev/null
           code=$?
           set -e
@@ -362,7 +537,7 @@ jobs:
         id: relabel
         run: |
           set +e
-          python -I "$PIPELINE" measured-differs --run "$RUNNER_TEMP/work/out"
+          python -I "$PIPELINE" measured-differs --run "$RUNNER_TEMP/work/out" --model "$MODEL"
           code=$?
           set -e
           case "$code" in
@@ -392,7 +567,7 @@ jobs:
     # nothing frozen. Nothing here merges. A re-run reuses what an earlier
     # attempt pushed and opened, when it is the same change.
     name: open the numbers PR
-    needs: [build, score]
+    needs: [plan, build, score]
     if: ${{ needs.score.outputs.compare == '3' || needs.score.outputs.compare == '4' || needs.score.outputs.relabel == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -408,6 +583,8 @@ jobs:
       GH_REPO: ${{ github.repository }}
       CODE: ${{ needs.score.outputs.compare }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      MODEL: ${{ needs.plan.outputs.model }}
+      NUMBERS_BRANCH: ${{ needs.plan.outputs.model == 'nano' && 'bench/nano-run-' || 'bench/run-' }}${{ github.run_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -427,10 +604,24 @@ jobs:
         with:
           name: bench-report
           path: ${{ runner.temp }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ needs.plan.outputs.model == 'nano' }}
+        with:
+          name: nano-parity
+          path: ${{ runner.temp }}/parity
+      # A nano run renders into published-bench/nano/ and the nano regions
+      # alone, its parity check with it.
       - name: Render published-bench, the docs and the figures from the run
         run: |
-          python -I "$PIPELINE" render --run "$RUNNER_TEMP/out"
+          if [ "$MODEL" = nano ]; then
+            mkdir -p packages/eval/published-bench/nano
+            cp "$RUNNER_TEMP/parity/parity.json" packages/eval/published-bench/nano/parity.json
+          fi
+          python -I "$PIPELINE" render --run "$RUNNER_TEMP/out" --model "$MODEL"
           python -I "$PIPELINE" render --run packages/eval/published-bench --check
+          if [ "$MODEL" = nano ]; then
+            python -I "$PIPELINE" render --run packages/eval/published-bench/nano --model nano --check
+          fi
       # Refuses a change outside published-bench/, the rendered docs and the
       # figures, which is also what keeps a merge of this PR from starting
       # another run.
@@ -452,7 +643,7 @@ jobs:
           # Push the branch, open and close PRs: nothing else.
           permission-contents: write
           permission-pull-requests: write
-      - name: Commit on bench/run-<run id>
+      - name: Commit on bench/run-<run id> (bench/nano-run-<run id>)
         env:
           GH_TOKEN: ${{ github.token }}
           APP_SLUG: ${{ steps.app.outputs.app-slug }}
@@ -467,7 +658,9 @@ jobs:
           [ -z "$(git status --porcelain=v1 --untracked-files=all | grep -v '^[MADR] ' || true)" ] \
             || { echo "::error::a change was left out of the commit"; git status --short; exit 1; }
           node scripts/check-repo-hygiene.mjs
-          git commit --quiet -m "chore(bench): CPU re-measurement of ${GITHUB_SHA::12}" \
+          what="CPU re-measurement"
+          if [ "$MODEL" = nano ]; then what="nullpii-nano CPU measurement"; fi
+          git commit --quiet -m "chore(bench): $what of ${GITHUB_SHA::12}" \
             -m "Scored by $RUN_URL against the frozen inputs of the published run; compare exited $CODE."
       # A re-run of this job finds the branch an earlier attempt pushed: the
       # same change (the same tree on the measured commit) is reused as it
@@ -540,12 +733,13 @@ jobs:
           gh api --method POST "repos/$GH_REPO/issues/$PR/labels" "${labels[@]}" > /dev/null
 
   supersede:
-    # An open numbers PR of an earlier run proposes numbers of an older
-    # main: once this run has measured, it is closed (and its branch
-    # deleted), so two runs' outputs never merge one over the other. Runs
-    # whether or not this run opened a PR of its own.
+    # An open numbers PR of an earlier run of the same model proposes
+    # numbers of an older main: once this run has measured, it is closed
+    # (and its branch deleted), so two runs' outputs never merge one over
+    # the other. Runs whether or not this run opened a PR of its own. The
+    # other model's PRs are left open.
     name: close older numbers PRs
-    needs: [score, propose]
+    needs: [plan, score, propose]
     if: ${{ always() && needs.score.result == 'success' && (needs.propose.result == 'success' || needs.propose.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -555,6 +749,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       NEW_PR: ${{ needs.propose.outputs.pr }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      BRANCHES: ${{ needs.plan.outputs.model == 'nano' && '^bench/nano-run-[0-9]+$' || '^bench/run-[0-9]+$' }}
     steps:
       - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         id: app
@@ -569,8 +764,9 @@ jobs:
         run: |
           if [ -n "$NEW_PR" ]; then why="Superseded by #$NEW_PR ($RUN_URL)."; else why="Superseded: $RUN_URL measured main again and found published-bench's numbers."; fi
           gh pr list --state open --limit 200 --json number,headRefName,isCrossRepository \
-            --jq '.[] | select(.isCrossRepository | not) | select(.headRefName | test("^bench/run-[0-9]+$")) | .number' |
-          while read -r number; do
+            --jq '.[] | select(.isCrossRepository | not) | "\(.number) \(.headRefName)"' |
+          while read -r number branch; do
+            [[ "$branch" =~ $BRANCHES ]] || continue
             [ "$number" = "$NEW_PR" ] && continue
             gh pr close "$number" --comment "$why" --delete-branch
             echo "closed #$number"

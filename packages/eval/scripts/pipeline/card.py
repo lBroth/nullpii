@@ -14,7 +14,7 @@ MODEL_CARD_NANO.md, with the nano model's files, that of nullpii-nano
   NANO, whose built files, given with `weights`, must be those);
 - the model's published-bench holds a run of the pipeline that measured
   this model, and this very version (FULL) or a version of the same
-  major.minor (NANO, measured by hand on minor releases only), and the
+  major.minor (NANO, measured on minor releases only), and the
   card's rendered regions say what it holds.
 `upload` then puts it on the model repository with a token of its own
 (write access to that repository only) and reads it back at the commit

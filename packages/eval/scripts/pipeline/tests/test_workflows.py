@@ -3,58 +3,18 @@
 changes only what `render` writes, none of which re-runs the benchmark,
 and the docs among them redeploy the site; the workflows agree with the
 pipeline on the names the gate reads; every action is pinned."""
+import json
 import re
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from pipeline import approval, compare, docs, proposal, settings, views
+from pipeline import approval, compare, docs, models, parity, plan, proposal, settings, views
+from pipeline.plan import push_paths, triggers
 
 WORKFLOWS = views.ROOT / ".github" / "workflows"
 BENCH, DOCS, APPROVAL = WORKFLOWS / "bench.yml", WORKFLOWS / "docs.yml", WORKFLOWS / "bench-approval.yml"
-
-
-def push_paths(workflow: Path) -> list[str]:
-    """The `paths` of the workflow's `push` trigger, in order."""
-    lines = workflow.read_text(encoding="utf-8").splitlines()
-    start = lines.index("  push:")
-    paths, inside = [], False
-    for line in lines[start + 1:]:
-        if not line.startswith("    "):
-            break
-        if line.strip() == "paths:":
-            inside = True
-        elif inside and line.strip().startswith("- "):
-            paths.append(line.strip()[2:].strip("'\""))
-        elif inside and not line.strip().startswith("#"):
-            inside = False
-    assert paths, f"{workflow.name} has no push paths"
-    return paths
-
-
-def _glob(pattern: str) -> re.Pattern:
-    """GitHub's filter globs: `**` any characters, `*` any but `/`."""
-    out, i = "", 0
-    while i < len(pattern):
-        if pattern.startswith("**", i):
-            out, i = out + ".*", i + 2
-        elif pattern[i] == "*":
-            out, i = out + "[^/]*", i + 1
-        else:
-            out, i = out + re.escape(pattern[i]), i + 1
-    return re.compile(out)
-
-
-def triggers(paths: list[str], path: str) -> bool:
-    """Whether a change to `path` runs a workflow filtered on `paths` (the
-    last pattern that matches decides; `!` excludes)."""
-    hit = False
-    for pattern in paths:
-        negative = pattern.startswith("!")
-        if _glob(pattern.lstrip("!")).fullmatch(path):
-            hit = not negative
-    return hit
 
 
 def rendered_paths() -> list[str]:
@@ -123,8 +83,11 @@ def test_the_numbers_pr_commits_every_file_it_may_change():
 
 def test_the_workflows_use_the_names_the_gate_reads():
     bench = BENCH.read_text(encoding="utf-8")
-    branch = re.search(r"BRANCH: (.+)", bench).group(1).strip()
-    assert approval.BRANCH.fullmatch(branch.replace("${{ github.run_id }}", "18947312345"))
+    branch = re.search(r"NUMBERS_BRANCH: (.+)", bench).group(1).strip()
+    m = re.fullmatch(r"\$\{\{ needs\.plan\.outputs\.model == 'nano' && '(\S+)' \|\| '(\S+)' \}\}"
+                     r"\$\{\{ github\.run_id \}\}", branch)
+    assert m is not None
+    assert all(approval.BRANCH.fullmatch(f"{prefix}18947312345") for prefix in m.groups())
     assert f"-f context={approval.COMPARE_CONTEXT}" in bench
     assert "bench-accept-worse" == approval.ACCEPT_LABEL == proposal.ACCEPT_LABEL
     assert f"create {approval.ACCEPT_LABEL} " in bench and f"create {approval.MANUAL_LABEL} " in bench
@@ -233,7 +196,7 @@ def _jobs(workflow: Path) -> dict[str, str]:
 def test_every_job_that_holds_a_bench_secret_runs_in_the_bench_environment():
     jobs = _jobs(BENCH)
     holders = {n for n, t in jobs.items() if "secrets." in t}
-    assert holders == {"reproduce", "capture", "score", "propose", "supersede"}
+    assert holders == {"reproduce", "capture", "parity", "score", "propose", "supersede"}
     assert all("    environment: bench\n" in jobs[n] for n in holders)
     assert "environment" not in jobs["build"] and "secrets." not in jobs["build"]
 
@@ -255,7 +218,7 @@ def test_the_nano_model_is_built_without_a_secret_and_published_with_its_own_tok
     jobs = _jobs(WORKFLOWS / "release.yml")
     build, publish = jobs["nano-build"], jobs["nano-publish"]
     assert "secrets." not in build and "environment" not in build
-    assert "fetch_shrink_inputs.py" in build and "shrink_model.py" in build and "requirements-shrink.txt" in build
+    assert "uses: ./.github/actions/nano-build\n" in build
     assert "name: huggingface" in publish and "secrets.HF_NANO_TOKEN" in publish and "timeout-minutes:" in publish
     assert "needs: [nano-build, publish, publish-gateway]" in publish and "contains(github.ref_name, '-')" in publish
     assert "model-card --model nano" in publish and "--weights" in publish and "--upload" in publish
@@ -328,7 +291,7 @@ def test_a_manual_release_run_only_builds_the_nano_model():
 
 def test_two_runs_of_one_ref_never_overlap_and_another_ref_never_evicts_mains():
     text = BENCH.read_text(encoding="utf-8")
-    assert "  group: bench-${{ github.ref }}\n  cancel-in-progress: false" in text
+    assert "  group: bench-${{ github.ref }}-${{ inputs.model || 'full' }}\n  cancel-in-progress: false" in text
 
 
 PIP = re.compile(r"pip install [^\n]*")
@@ -371,5 +334,110 @@ def test_a_rerun_of_propose_reuses_what_it_pushed_and_never_forces():
 
 def test_older_numbers_prs_are_closed_by_a_newer_run():
     job = _jobs(BENCH)["supersede"]
-    assert "gh pr close" in job and "--delete-branch" in job and 'test("^bench/run-[0-9]+$")' in job
+    assert "gh pr close" in job and "--delete-branch" in job and '[[ "$branch" =~ $BRANCHES ]] || continue' in job
     assert "isCrossRepository | not" in job
+    # Each model closes only its own older PRs.
+    assert "BRANCHES: ${{ needs.plan.outputs.model == 'nano' && '^bench/nano-run-[0-9]+$' || '^bench/run-[0-9]+$' }}" in job
+    for pattern, branch, closed in (("^bench/run-[0-9]+$", "bench/run-12", True),
+                                    ("^bench/run-[0-9]+$", "bench/nano-run-12", False),
+                                    ("^bench/nano-run-[0-9]+$", "bench/nano-run-12", True),
+                                    ("^bench/nano-run-[0-9]+$", "bench/run-12", False)):
+        assert bool(re.fullmatch(pattern, branch)) == closed
+
+
+# nullpii-nano's runs -------------------------------------------------------------------
+
+ACTION = views.ROOT / ".github" / "actions" / "nano-build" / "action.yml"
+
+
+def test_a_dispatch_chooses_the_model_full_by_default():
+    on = BENCH.read_text(encoding="utf-8").split("\njobs:\n")[0]
+    dispatch = on.split("  workflow_dispatch:\n", 1)[1]
+    assert "      model:\n" in dispatch and "type: choice" in dispatch
+    assert "options: [full, nano]" in dispatch and "default: full" in dispatch
+
+
+def test_both_workflows_build_nullpii_nano_with_one_shared_action():
+    action = ACTION.read_text(encoding="utf-8")
+    assert "using: composite" in action
+    assert "fetch_shrink_inputs.py" in action and "shrink_model.py" in action
+    assert "--require-hashes" in action and "requirements-shrink.txt" in action
+    assert "name: ${{ inputs.artifact }}" in action and "default: nano-model" in action
+    for workflow in (BENCH, RELEASE):
+        job = _jobs(workflow)["nano-build"]
+        assert "uses: ./.github/actions/nano-build\n" in job and "secrets." not in job
+        assert "python -I scripts/shrink_model.py" not in workflow.read_text(encoding="utf-8")
+    assert "needs.plan.outputs.model == 'nano'" in _jobs(BENCH)["nano-build"]
+
+
+def _tree(tmp_path, version, measured=None):
+    (tmp_path / "package.json").write_text(json.dumps({"version": version}))
+    if measured is not None:
+        out = tmp_path / models.NANO.published.relative_to(views.ROOT)
+        out.mkdir(parents=True)
+        (out / views.OUTPUTS_MARKER).write_text(json.dumps({views.VERSION_KEY: measured}))
+    return tmp_path
+
+
+@pytest.mark.parametrize("changed, version, measured, due", [
+    # A change of nano-model.json alone measures nullpii-nano alone.
+    ([models.NANO_PINS], "0.6.0", "0.6.0", {"full": False, "nano": True}),
+    # A minor bump measures both; a patch bump the full model only.
+    (["package.json"], "0.7.0", "0.6.3", {"full": True, "nano": True}),
+    (["package.json"], "0.6.4", "0.6.3", {"full": True, "nano": False}),
+    (["package.json"], "1.0.0", "0.6.3", {"full": True, "nano": True}),
+    # The full model's triggers are as they were.
+    (["src/engine.ts"], "0.6.0", "0.6.0", {"full": True, "nano": False}),
+    (["packages/eval/scripts/pipeline/tests/test_cli.py", "packages/eval/scripts/pipeline/card.py"], "0.6.0", "0.6.0",
+     {"full": False, "nano": False}),
+    # Never measured: due on any push the workflow runs on.
+    (["src/engine.ts"], "0.6.0", None, {"full": True, "nano": True}),
+    # Changed files unknown: the full model, as a push always did.
+    (None, "0.6.1", "0.6.0", {"full": True, "nano": False}),
+])
+def test_the_plan_measures_nano_on_updates_only(tmp_path, changed, version, measured, due):
+    assert plan.models_due(changed, _tree(tmp_path, version, measured)) == due
+
+
+def test_the_push_filter_runs_on_the_nano_pins_and_the_full_filter_does_not():
+    assert triggers(push_paths(BENCH), models.NANO_PINS)
+    assert not triggers(plan.full_paths(), models.NANO_PINS)
+    assert plan.full_paths() == [p for p in push_paths(BENCH) if p != models.NANO_PINS]
+
+
+def test_the_plan_job_dispatches_the_nano_run_and_hands_the_model_on():
+    job = _jobs(BENCH)["plan"]
+    assert "actions: write" in job and "secrets." not in job and "environment" not in job
+    assert 'python -I "$PIPELINE" plan "${changed[@]}"' in job
+    assert "gh workflow run bench.yml --ref main -f model=nano" in job
+    assert 'echo "model=$INPUT_MODEL" >> "$GITHUB_OUTPUT"' in job
+    jobs = _jobs(BENCH)
+    assert all("plan" in re.search(r"needs: (.+)", jobs[n]).group(1)
+               for n in ("build", "nano-build", "reproduce", "capture", "parity", "score", "propose", "supersede"))
+
+
+def test_a_nano_run_captures_with_the_built_model_and_writes_published_bench_nano():
+    jobs = _jobs(BENCH)
+    capture = jobs["capture"]
+    assert "name: nano-model" in capture and 'model+=(--model-dir "$RUNNER_TEMP/nano")' in capture
+    assert '"${model[@]}"' in capture and "model=(--model \"$MODEL\")" in capture
+    score = jobs["score"]
+    assert '--model "$MODEL"' in score.split("measured-differs")[0] and 'measured-differs --run "$RUNNER_TEMP/work/out" --model "$MODEL"' in score
+    propose = jobs["propose"]
+    out = parity.PARITY.relative_to(views.ROOT).as_posix()
+    assert f'cp "$RUNNER_TEMP/parity/parity.json" {out}' in propose
+    assert 'render --run "$RUNNER_TEMP/out" --model "$MODEL"' in propose
+    assert "render --run packages/eval/published-bench/nano --model nano --check" in propose
+    assert models.NANO.published.relative_to(views.ROOT).as_posix() == "packages/eval/published-bench/nano"
+    assert proposal.allowed(out) and not triggers(push_paths(BENCH), out)
+
+
+def test_a_nano_run_checks_the_forge_runtime_against_native_in_ci():
+    jobs = _jobs(BENCH)
+    job = jobs["parity"]
+    assert "needs.plan.outputs.model == 'nano'" in job and "    environment: bench\n" in job
+    assert 'node scripts/bench-dist.mjs ../../dist dist "$RUNNER_TEMP/wasm-dist"' in job
+    assert '--native "$GITHUB_WORKSPACE/dist" --wasm "$RUNNER_TEMP/wasm-dist" --model-dir "$RUNNER_TEMP/nano"' in job
+    assert "name: nano-parity" in job and "--sets-only" in job
+    # No score, so no PR, without it in a nano run.
+    assert "needs.parity.result == 'success' || (needs.plan.outputs.model == 'full' && needs.parity.result == 'skipped')" in jobs["score"]

@@ -262,6 +262,56 @@ def test_the_nano_model_is_built_without_a_secret_and_published_with_its_own_tok
     assert all("HF_NANO_TOKEN" not in t for n, t in jobs.items() if n != "nano-publish")
 
 
+RELEASE = WORKFLOWS / "release.yml"
+FORGE_SECRETS = ("FORGE_EMAIL", "FORGE_API_TOKEN")
+
+
+def _needs(job: str) -> list[str]:
+    m = re.search(r"^    needs: (\[[^\]]*\]|\S+)$", job, flags=re.MULTILINE)
+    if m is None:
+        return []
+    return [n.strip() for n in m.group(1).strip("[]").split(",")]
+
+
+def test_every_release_job_holding_a_secret_runs_in_its_environment():
+    jobs = _jobs(RELEASE)
+    environments = {n: re.search(r"^      name: (\S+)$", t, flags=re.MULTILINE).group(1)
+                    for n, t in jobs.items() if "secrets." in t}
+    assert environments == {"model-card": "huggingface", "nano-publish": "huggingface",
+                            "forge-deploy": "forge-production"}
+
+
+def test_the_jira_app_is_deployed_with_the_built_model_after_the_owners_approval():
+    jobs = _jobs(RELEASE)
+    job = jobs["forge-deploy"]
+    assert _needs(job) == ["nano-build"]
+    assert "github.event_name == 'push'" in job and "!contains(github.ref_name, '-')" in job
+    assert "name: forge-production" in job and "timeout-minutes:" in job
+    assert all(f"{name}: ${{{{ secrets.{name} }}}}" in job for name in FORGE_SECRETS)
+    assert all(name not in t for n, t in jobs.items() if n != "forge-deploy" for name in FORGE_SECRETS)
+    assert "name: nano-model" in job and 'node scripts/package.mjs "$RUNNER_TEMP/nano" out' in job
+    assert re.search(r"npm install --global --ignore-scripts @forge/cli@\d+\.\d+\.\d+\n", job)
+    assert "npm ci --ignore-scripts" in job and "forge settings set usage-analytics false" in job
+    assert "forge deploy --non-interactive --environment production" in job
+
+
+def test_a_manual_release_run_only_builds_the_nano_model():
+    text = RELEASE.read_text(encoding="utf-8")
+    assert "\n  workflow_dispatch:\n" in text.split("\njobs:\n")[0]
+    jobs = _jobs(RELEASE)
+    assert "if: github.event_name == 'push'" in jobs["verify"]
+    assert "github.event_name == 'workflow_dispatch' && needs.verify.result == 'skipped'" in jobs["nano-build"]
+
+    def push_only(name: str) -> bool:
+        job = jobs[name]
+        own = re.search(r"^    if: (.+)$", job, flags=re.MULTILINE)
+        if own is not None and "github.event_name == 'push'" in own.group(1) and "||" not in own.group(1):
+            return True
+        # A job with no `if` of its own is skipped when a job it needs is.
+        return own is None and any(push_only(n) for n in _needs(job))
+    assert [n for n in jobs if n != "nano-build" and not push_only(n)] == []
+
+
 def test_two_runs_of_one_ref_never_overlap_and_another_ref_never_evicts_mains():
     text = BENCH.read_text(encoding="utf-8")
     assert "  group: bench-${{ github.ref }}\n  cancel-in-progress: false" in text

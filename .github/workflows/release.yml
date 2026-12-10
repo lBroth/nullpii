@@ -8,9 +8,15 @@ name: release
 # gateway and the Claude Code mod all carry the tag's version, then
 # publishes both npm packages with provenance and creates the GitHub
 # Release, then builds and pushes the gateway image (gateway-docker.yml)
-# and uploads the model card to Hugging Face (the model-card job), and
+# and uploads the model card to Hugging Face (the model-card job),
 # builds nullpii-nano from its pinned inputs and uploads it with its card
-# (the nano-build and nano-publish jobs).
+# (the nano-build and nano-publish jobs), and deploys the Jira app, with
+# that build of nullpii-nano, to Forge's production environment (the
+# forge-deploy job, which waits for the owner's approval).
+#
+# A manual run (workflow_dispatch) runs nano-build alone: a dry run of the
+# model build on a hosted runner, to check that it builds the pinned files
+# there before a tag relies on it. Nothing is published or deployed.
 # A pre-release tag (`v0.6.0-rc.1`) publishes to npm under the `next`
 # dist-tag, as a GitHub pre-release, and moves no `latest` image tag.
 #
@@ -32,6 +38,7 @@ on:
   push:
     tags:
       - 'v*.*.*'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -43,6 +50,9 @@ concurrency:
 jobs:
   verify:
     name: gate (versions + pins + model pin + lint + typecheck + coverage + build + license + circular + hygiene + sbom + mod)
+    # A manual run is nano-build's dry run alone: every job after this one
+    # is skipped, nano-build excepted.
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -272,7 +282,7 @@ jobs:
     # saying so.
     name: model card on Hugging Face
     needs: [publish, publish-gateway]
-    if: ${{ !contains(github.ref_name, '-') }}
+    if: ${{ github.event_name == 'push' && !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -306,9 +316,11 @@ jobs:
     # inputs packages/atlassian-forge/nano-model.json pins (downloaded at
     # their pinned revisions and checked by SHA-256; all public), and fails
     # unless shrink_model.py builds exactly the files it pins. No secret:
-    # the files go to nano-publish as an artifact.
+    # the files go to nano-publish and forge-deploy as an artifact. A
+    # manual run builds it alone (verify is skipped then), as a dry run.
     name: build nullpii-nano
     needs: verify
+    if: ${{ !cancelled() && (needs.verify.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.verify.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -352,7 +364,7 @@ jobs:
     # and the token on huggingface.co, then adds the secret there.
     name: nullpii-nano on Hugging Face
     needs: [nano-build, publish, publish-gateway]
-    if: ${{ !contains(github.ref_name, '-') }}
+    if: ${{ github.event_name == 'push' && !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -385,6 +397,65 @@ jobs:
           fi
           python -I packages/eval/scripts/bench_pipeline.py model-card --model nano --tag "$GITHUB_REF_NAME" \
             --weights "$RUNNER_TEMP/nano" --upload
+
+  forge-deploy:
+    # Deploys the Jira app (packages/atlassian-forge) to Forge's production
+    # environment, with the nullpii-nano nano-build built and checked:
+    # package.mjs refuses any model file that is not the one nano-model.json
+    # pins. The core is built from this commit. The Forge CLI is installed
+    # at a pinned version, without install scripts; usage analytics are off.
+    # A pre-release deploys nothing, and neither does a manual run.
+    #
+    # Credentials: FORGE_EMAIL and FORGE_API_TOKEN, secrets of the
+    # `forge-production` environment (the Atlassian account that owns the
+    # app, and an API token of that account from
+    # id.atlassian.com/manage-profile/security/api-tokens). The Forge CLI
+    # reads both from the environment, so nothing logs in. The owner sets,
+    # on GitHub, Settings → Environments → `forge-production`: required
+    # reviewer (the owner), deployment tags `v*.*.*` only, then the two
+    # secrets. Nothing deploys until the owner approves the job.
+    name: Jira app to Forge production
+    needs: nano-build
+    if: ${{ github.event_name == 'push' && !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    environment:
+      name: forge-production
+      url: https://developer.atlassian.com/console/myapps/
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nano-model
+          path: ${{ runner.temp }}/nano
+      # The app bundles the core (`nullpii`: file:../..) from its dist/.
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - name: Package the app with the built nullpii-nano
+        working-directory: packages/atlassian-forge
+        run: |
+          npm ci --ignore-scripts
+          node scripts/package.mjs "$RUNNER_TEMP/nano" out
+      - run: npm install --global --ignore-scripts @forge/cli@16.1.0
+      - name: forge deploy --environment production
+        working-directory: packages/atlassian-forge
+        env:
+          FORGE_EMAIL: ${{ secrets.FORGE_EMAIL }}
+          FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
+        run: |
+          if [ -z "$FORGE_EMAIL" ] || [ -z "$FORGE_API_TOKEN" ]; then
+            echo "::error::the FORGE_EMAIL and FORGE_API_TOKEN secrets of the forge-production environment are not both set: add the app owner's Atlassian email and an API token of that account, then re-run this job"
+            exit 1
+          fi
+          forge settings set usage-analytics false
+          forge deploy --non-interactive --environment production
 
   github-release:
     name: create GitHub Release

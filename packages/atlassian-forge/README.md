@@ -40,6 +40,10 @@ node scripts/package.mjs <out dir> out
 
 [`nano-model.json`](nano-model.json) pins every input and every file built, by SHA-256. `shrink_model.py` checks the inputs, and fails when it builds other files than the pinned ones; `package.mjs` refuses a model directory whose files are not the pinned ones. With the locked versions the script always builds the same files on the same platform (`model.onnx` SHA-256 `e81a0614…`). `out/` is what Forge uploads (`app.package.path` in `manifest.yml`).
 
+### Deploy
+
+Production deploys go through the release workflow, never from a laptop. On a release tag (not a pre-release), `release.yml`'s `forge-deploy` job takes the model `nano-build` built and checked, builds the core from the tagged commit, runs `node scripts/package.mjs <model> out`, installs a pinned `@forge/cli` without install scripts, turns its usage analytics off and runs `forge deploy --non-interactive --environment production`. Its credentials, `FORGE_EMAIL` and `FORGE_API_TOKEN` (the Atlassian account that owns the app and an API token of that account, which the Forge CLI reads from the environment), are secrets of the GitHub environment `forge-production`, whose required reviewer is the owner: nothing deploys until he approves the job. A manual run of `release.yml` (Actions, Run workflow) runs `nano-build` alone, a dry run that checks a hosted runner builds the pinned files; it publishes and deploys nothing.
+
 ## Scopes
 
 - `read:jira-work`, `write:jira-work`: read the issue, rewrite it, store the property, check the caller's permissions, list the projects for the settings page, receive the issue events.

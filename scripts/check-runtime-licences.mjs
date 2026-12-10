@@ -3,11 +3,11 @@
 //
 // Licence check of everything that ships at runtime: the core's
 // dependencies, plus the gateway's fastify and the onnxruntime-node peer
-// (the gateway image installs both). `npm run license-check` sees only the
-// core's production tree, where fastify and onnxruntime-node are dev and
-// peer dependencies, so this walks package-lock.json from those roots
-// instead. Every package must carry an allowed licence (CLAUDE.md); an SPDX
-// `OR` expression passes when one of its terms is allowed.
+// (the gateway image installs both). fastify and onnxruntime-node are dev
+// and peer dependencies of the root package, so a walk of the core's
+// production tree alone would miss them: this walks package-lock.json from
+// all those roots. Every package must carry an allowed licence (CLAUDE.md);
+// an SPDX `OR` expression passes when one of its terms is allowed.
 //
 // The gateway image also ships onnxruntime's licence and third-party
 // notices, which onnxruntime-node's npm package lacks, from

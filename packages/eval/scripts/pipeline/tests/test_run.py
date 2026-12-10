@@ -250,3 +250,33 @@ def test_method_renders_the_parity_record(tmp_path, monkeypatch):
     monkeypatch.setattr(parity, "PARITY", tmp_path / "p.json")
     text = docs.method_parity(views.load(views.ROOT / "packages" / "eval" / "published-bench"))
     assert "in 19 of 20 texts" in text and "1 only on WebAssembly" in text and "| nullpii-default-a | 20 | 19 | 30 / 31 |" in text
+
+
+# nullpii-nano in bench.yml --------------------------------------------------------------
+
+def test_plan_prints_a_line_per_model_for_github_output(tmp_path, capsys, monkeypatch):
+    (tmp_path / "changed.txt").write_text(f"{models.NANO_PINS}\n")
+    monkeypatch.setattr("pipeline.plan.models_due", lambda changed, root=views.ROOT: {
+        "full": changed is None, "nano": changed == [models.NANO_PINS]})
+    bench_pipeline.main(["plan", "--changed", str(tmp_path / "changed.txt")])
+    assert capsys.readouterr().out == "full=false\nnano=true\n"
+    bench_pipeline.main(["plan"])
+    assert capsys.readouterr().out == "full=true\nnano=false\n"
+
+
+def test_with_no_nano_run_published_everything_is_new(tmp_path, monkeypatch):
+    monkeypatch.setattr(models, "NANO", dataclasses.replace(models.NANO, published=tmp_path / "none"))
+    report = tmp_path / "report.md"
+    code = bench_pipeline.main(["compare", "--new", str(tmp_path), "--published-bench", "--frozen", str(tmp_path / "f"),
+                                "--model", "nano", "--report", str(report)])
+    assert code == 3 and "No nullpii-nano run" in report.read_text()
+    assert bench_pipeline.main(["measured-differs", "--run", str(tmp_path), "--model", "nano"]) == 3
+
+
+def test_a_nano_numbers_pr_says_what_it_measured():
+    from pipeline import proposal
+    run = proposal.Run(commit="a" * 40, compare_exit=3, run_url="https://x", runner="r",
+                       measured={"nullpii": "0.7.0", "model": models.NANO.pins(views.ROOT).identity, "cpus": ["c"]})
+    assert proposal.title(run).startswith("chore(bench): nullpii-nano CPU measurement of aaaaaaaaaaaa")
+    body = proposal.body(run, "report", ["packages/eval/published-bench/nano/OUTPUTS.json"])
+    assert "parity.json" in body and "CUDA" not in body

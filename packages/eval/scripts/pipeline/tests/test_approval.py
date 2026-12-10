@@ -53,13 +53,15 @@ def _decide(**kw):
 
 # A PR that publishes nothing ---------------------------------------------------------------
 
-@pytest.mark.parametrize("ref", ["feature/x", "bench/rizzo-pii-comparison", "bench/run-1-evil", "bench/run-", "main"])
+@pytest.mark.parametrize("ref", ["feature/x", "bench/rizzo-pii-comparison", "bench/run-1-evil", "bench/run-", "main",
+                                 "bench/nano-run-", "bench/nano-run-1-evil", "bench/mini-run-1"])
 def test_a_pr_that_publishes_nothing_passes(ref):
     assert _decide(pr=_pr(ref=ref)).state == SUCCESS
 
 
 def test_a_numbers_branch_of_this_repository_bench_yml_did_not_measure_is_held():
     assert _decide().state == FAILURE
+    assert _decide(pr=_pr(ref=f"bench/nano-run-{RUN}")).state == FAILURE
     assert _decide(statuses=[_status(SUCCESS, creator="someone")]).state == FAILURE
 
 
@@ -200,6 +202,14 @@ def test_a_numbers_branch_trusts_only_its_own_run():
     # From a fork's branch, the run need not match a name it chose.
     assert _decide(pr=_pr(ref="bench/run-1", head_repo="x/y"), statuses=[status],
                    runs={other: _run(id=other)}).state == SUCCESS
+
+
+def test_a_nano_numbers_branch_trusts_its_own_run_too():
+    nano = _pr(ref=f"bench/nano-run-{RUN}")
+    assert _decide(pr=nano, statuses=[_status(SUCCESS)], runs={RUN: _run(event="workflow_dispatch")}).state == SUCCESS
+    other = RUN + 1
+    status = _status(SUCCESS, url=f"https://github.com/{REPO}/actions/runs/{other}")
+    assert _decide(pr=nano, statuses=[status], runs={other: _run(id=other)}).state == FAILURE
 
 
 def test_a_dispatched_run_is_trusted():

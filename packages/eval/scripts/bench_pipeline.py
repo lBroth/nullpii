@@ -78,8 +78,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from pipeline import (  # noqa: E402
-    artifact, build, capture, card, compare, frozen, latency, models, parity, parts, proposal, recipe, render,
-    reproduce, settings, texts, views,
+    artifact, build, capture, card, compare, frozen, latency, models, parity, parts, plan, proposal, recipe,
+    render, reproduce, settings, texts, views,
 )
 from pipeline.parts import Shard  # noqa: E402
 from pipeline.prose import RenderError  # noqa: E402
@@ -546,6 +546,8 @@ def cmd_compare(args: argparse.Namespace) -> int:
         return _write_report(compare.compare(args.new, args.reference, layout), "", args.report)
     if args.published_names or args.frozen is None:
         raise SystemExit("compare --published-bench takes --frozen, and reads the row names from published-bench")
+    if args.model == models.NANO.key:
+        return _compare_nano(args)
     names = views.layout_names(settings.PUBLISHED)
     if names == views.RUN_NAMES:
         against = f"published-bench/, a run of the pipeline ({views.measured_version(settings.PUBLISHED, names)})"
@@ -556,6 +558,20 @@ def cmd_compare(args: argparse.Namespace) -> int:
         against = (f"the published {views.PUBLISHED_VERSION} run (published-bench/ holds it), laid out from"
                    f" {settings.FROZEN_REPO}@{settings.FROZEN_REVISION[:12]}, like for like")
         return _write_report(compare.compare(args.new, Path(tmp), compare.PUBLISHED), against, args.report)
+
+
+def _compare_nano(args: argparse.Namespace) -> int:
+    """A nano run against the nano run published-bench/nano/ holds; with
+    none there yet, everything is new (a numbers PR is due)."""
+    published = models.NANO.published
+    if not (published / views.OUTPUTS_MARKER).is_file():
+        text = "No nullpii-nano run is in published-bench/nano/ yet: every number of this run is new.\n"
+        if args.report:
+            args.report.write_text(text, encoding="utf-8")
+        print(text, end="")
+        return compare.EXIT_CHANGED
+    against = f"published-bench/nano/, a run of the pipeline ({views.measured_version(published, views.RUN_NAMES)})"
+    return _write_report(compare.compare(args.new, published, compare.RUN), against, args.report)
 
 
 EXIT_RENDER_DIFFERS = 5
@@ -598,10 +614,14 @@ def cmd_propose(args: argparse.Namespace) -> None:
 def cmd_measured_differs(args: argparse.Namespace) -> int:
     """0 when published-bench says it measured the run's nullpii and model,
     3 when not (a numbers PR is due even if no number moved)."""
+    where = models.NANO.published if args.model == models.NANO.key else settings.PUBLISHED
+    if args.model == models.NANO.key and not (where / views.OUTPUTS_MARKER).is_file():
+        print("published-bench/nano/ holds no nullpii-nano run yet")
+        return compare.EXIT_CHANGED
     try:
         run = views.measured(args.run, views.RUN_NAMES)
-        names = views.layout_names(settings.PUBLISHED)
-        published = views.measured(settings.PUBLISHED, names)
+        names = views.layout_names(where)
+        published = views.measured(where, names)
     except ViewError as e:
         raise SystemExit(f"measured-differs: {e}") from e
     keys = ("nullpii", "model", "backend")
@@ -611,6 +631,16 @@ def cmd_measured_differs(args: argparse.Namespace) -> int:
     print(f"published-bench measured nullpii {published['nullpii']} with {published['model']} on {published['backend']};"
           f" this run nullpii {run['nullpii']} with {run['model']} on {run['backend']}")
     return compare.EXIT_CHANGED
+
+
+def cmd_plan(args: argparse.Namespace) -> None:
+    """Which models a push re-measures, as `key=true|false` lines for
+    $GITHUB_OUTPUT (`plan.py`)."""
+    changed = None
+    if args.changed is not None:
+        changed = [line.strip() for line in args.changed.read_text(encoding="utf-8").splitlines() if line.strip()]
+    for key, due in plan.models_due(changed).items():
+        print(f"{key}={'true' if due else 'false'}")
 
 
 def cmd_model_card(args: argparse.Namespace) -> None:
@@ -705,6 +735,8 @@ def _add_compare(sub: argparse._SubParsersAction) -> None:
     s.add_argument("--published-names", action="store_true",
                    help="the reference is `reference`'s, in the published run's row names (a first compare): like for like, the core regime listed as dropped")
     s.add_argument("--report", type=_path)
+    s.add_argument("--model", choices=tuple(models.MODELS), default=models.FULL.key,
+                   help="nano: against published-bench/nano/ (everything new while it holds no run)")
 
 
 def _add_propose(sub: argparse._SubParsersAction) -> None:
@@ -753,6 +785,11 @@ def parser() -> argparse.ArgumentParser:
     _add_propose(sub)
     s = sub.add_parser("measured-differs")
     s.add_argument("--run", type=_path, required=True, help="a run's out (its MEASURED.json)")
+    s.add_argument("--model", choices=tuple(models.MODELS), default=models.FULL.key,
+                   help="nano: against published-bench/nano/")
+    s = sub.add_parser("plan")
+    s.add_argument("--changed", type=_path,
+                   help="the push's changed files, one per line; without it, unknown (the full model is re-measured)")
     s = sub.add_parser("model-card")
     s.add_argument("--tag", required=True, help="the release tag, vX.Y.Z")
     s.add_argument("--model", choices=tuple(models.MODELS), default=models.FULL.key)
@@ -765,7 +802,7 @@ def parser() -> argparse.ArgumentParser:
 
 
 COMMANDS = {
-    "fetch": cmd_fetch, "reproduce": cmd_reproduce, "capture": cmd_capture, "run": cmd_run, "parity": cmd_parity,
+    "fetch": cmd_fetch, "reproduce": cmd_reproduce, "capture": cmd_capture, "run": cmd_run, "parity": cmd_parity, "plan": cmd_plan,
     "score": cmd_score, "reference": cmd_reference, "compare": cmd_compare, "render": cmd_render,
     "propose": cmd_propose, "measured-differs": cmd_measured_differs, "model-card": cmd_model_card,
     "latency-run": cmd_latency_run,

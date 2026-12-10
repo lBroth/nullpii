@@ -9,14 +9,7 @@
 import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
-import {
-  canAdministerProject,
-  isJiraAdmin,
-  isProjectAdmin,
-  issuesNamed,
-  jiraApi,
-  setProjectAdmin,
-} from './api.mjs';
+import { isJiraAdmin, issuesNamed, jiraApi, projectRole } from './api.mjs';
 import {
   AGENT_NAME,
   DEBUG_PORT,
@@ -36,9 +29,8 @@ const PAUSE_MS = 1_500;
 const SETTLE_MS = 5_000;
 const ROLE_SETTLE_MS = 20_000;
 const ROLE_POLL_MS = 1_000;
-// The shell's exit codes for a run stopped by Ctrl+C and by kill.
-const EXIT_SIGINT = 130;
-const EXIT_SIGTERM = 143;
+// The shell's exit codes for a run stopped by a closed terminal, Ctrl+C and kill.
+const EXIT_CODES = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
 const POLL_MS = 200;
 const SCROLL_PX = 400;
 const ATLASSIAN_COOKIE = /(^|\.)atlassian\.(net|com)$/;
@@ -185,8 +177,9 @@ async function showOriginals(page) {
 
 /** The same panel for a user without the project admin role: the app refuses the originals. The
  * role is taken away out of shot, through the signed-in Chrome, and given back by perform(). */
-async function showRefusal(page, call) {
-  await setProjectAdmin(call, project(), false);
+async function showRefusal(page, role) {
+  await role.set(false);
+  await untilNotAdmin(role, 'the app still sees you as a project admin');
   await page.reload();
   await page.getByRole('button', { name: 'View app actions' }).click();
   await page.getByRole('menuitem', { name: PANEL_TITLE }).click();
@@ -222,7 +215,16 @@ async function askRovo(page, key) {
 /** Clears earlier runs' issues, which would crowd the board, makes sure the refusal (L4b) can show
  * and puts the user in the project's Administrators role. Returns the key of the seeded issue the
  * board tour opens. */
-async function prepare(call) {
+/** Waits until Jira's permission check sees the role taken away: it does a few seconds late. */
+async function untilNotAdmin(role, failure) {
+  const deadline = Date.now() + ROLE_SETTLE_MS;
+  while (await role.canAdminister()) {
+    if (Date.now() > deadline) throw new Error(failure);
+    await new Promise((done) => setTimeout(done, ROLE_POLL_MS));
+  }
+}
+
+async function prepare(call, role) {
   const [seeded] = await issuesNamed(call, project(), SEEDED_ISSUE);
   if (!seeded) throw new Error(`no "${SEEDED_ISSUE}" in ${project()}: run seed.mjs first`);
   for (const key of await issuesNamed(call, project(), SUMMARY)) {
@@ -230,22 +232,16 @@ async function prepare(call) {
   }
   // Only a Jira admin can put themselves back in the role taken away below (and save the settings).
   if (!(await isJiraAdmin(call))) throw new Error('the demo needs a Jira admin: sign in as one');
-  await setProjectAdmin(call, project(), false);
-  // Jira's permission check sees a role change a few seconds late.
-  const deadline = Date.now() + ROLE_SETTLE_MS;
-  while (await canAdministerProject(call, project())) {
-    if (Date.now() > deadline) {
-      throw new Error(
-        `you administer ${project()} through a group too: the refusal (L4b) cannot show`,
-      );
-    }
-    await new Promise((done) => setTimeout(done, ROLE_POLL_MS));
-  }
-  await setProjectAdmin(call, project(), true);
+  await role.set(false);
+  await untilNotAdmin(
+    role,
+    `you administer ${project()} through a group too: the refusal (L4b) cannot show`,
+  );
+  await role.set(true);
   return seeded;
 }
 
-async function perform(page, call, seeded) {
+async function perform(page, role, seeded) {
   await openBoard(page);
   await step('L0', () => showBoard(page, seeded));
   await step('L1', () => turnOnScanning(page));
@@ -256,8 +252,8 @@ async function perform(page, call, seeded) {
   await step('wait', () => waitForScan(page, key));
   await step('L3', () => showRedacted(page, key));
   await step('L4', () => showOriginals(page));
-  await step('L4b', () => showRefusal(page, call));
-  await setProjectAdmin(call, project(), true);
+  await step('L4b', () => showRefusal(page, role));
+  await role.set(true);
   await step('L5', () => askRovo(page, key));
   // The video runs a moment behind the marks: the chat closes well after L5's last frame.
   await page.waitForTimeout(PAUSE_MS * 3);
@@ -269,9 +265,10 @@ async function perform(page, call, seeded) {
 }
 
 /** Puts the user's Administrators role back as it was before the run; says so loudly if it cannot. */
-async function restoreRole(call, wasAdmin) {
+async function restoreRole(role, wasAdmin) {
   try {
-    await setProjectAdmin(call, project(), wasAdmin);
+    await role.set(wasAdmin);
+    if ((await role.isMember()) !== wasAdmin) throw new Error('the role did not change back');
   } catch (error) {
     const fix = wasAdmin ? 'add yourself back to' : 'remove yourself from';
     process.stderr.write(
@@ -301,16 +298,20 @@ async function main() {
   let wasAdmin;
   let context;
   let page;
-  // Ctrl+C or a kill mid-run still puts the role back as it was.
+  const role = projectRole(api.call, project());
+  // Ctrl+C, a kill or a closed terminal mid-run still puts the role back as it was; a second
+  // signal while that runs is ignored, so it cannot cut the restore short.
+  let stopping = false;
   const onSignal = async (signal) => {
-    if (wasAdmin !== undefined) await restoreRole(api.call, wasAdmin).catch(() => undefined);
-    process.exit(signal === 'SIGINT' ? EXIT_SIGINT : EXIT_SIGTERM);
+    if (stopping) return;
+    stopping = true;
+    if (wasAdmin !== undefined) await restoreRole(role, wasAdmin).catch(() => undefined);
+    process.exit(EXIT_CODES[signal]);
   };
-  process.once('SIGINT', onSignal);
-  process.once('SIGTERM', onSignal);
+  for (const signal of Object.keys(EXIT_CODES)) process.on(signal, onSignal);
   await attempt(errors, async () => {
-    wasAdmin = await isProjectAdmin(api.call, project());
-    const seeded = await prepare(api.call);
+    wasAdmin = await role.isMember();
+    const seeded = await prepare(api.call, role);
     // A context of its own can record video; it gets the signed-in profile's cookies. The video
     // starts with the page, so the marks count from there.
     context = await browser.newContext({
@@ -325,12 +326,11 @@ async function main() {
     await page.setContent('<body style="background:#fff"></body>');
     await page.waitForTimeout(PAUSE_MS);
     t0 = Date.now();
-    await perform(page, api.call, seeded);
+    await perform(page, role, seeded);
   });
   // The site ends as the recorder found it: the user in the Administrators role, or not.
-  if (wasAdmin !== undefined) await attempt(errors, () => restoreRole(api.call, wasAdmin));
-  process.removeListener('SIGINT', onSignal);
-  process.removeListener('SIGTERM', onSignal);
+  if (wasAdmin !== undefined) await attempt(errors, () => restoreRole(role, wasAdmin));
+  for (const signal of Object.keys(EXIT_CODES)) process.removeListener(signal, onSignal);
   await attempt(errors, () => api.close());
   const video = page?.video();
   await attempt(errors, async () => context?.close());

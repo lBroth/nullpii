@@ -83,3 +83,19 @@ export async function isJiraAdmin(call) {
   const perms = await call('GET', '/rest/api/3/mypermissions?permissions=ADMINISTER');
   return perms.permissions.ADMINISTER.havePermission;
 }
+
+/** The signed-in user's Administrators role in one project, changed one step at a time: each change
+ * waits for the one before, so a restore never races a removal still in flight. */
+export function projectRole(call, projectKey) {
+  let pending = Promise.resolve();
+  const set = (on) => {
+    const change = pending.then(() => setProjectAdmin(call, projectKey, on));
+    pending = change.catch(() => undefined);
+    return change;
+  };
+  return {
+    set,
+    isMember: () => isProjectAdmin(call, projectKey),
+    canAdminister: () => canAdministerProject(call, projectKey),
+  };
+}

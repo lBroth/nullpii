@@ -301,12 +301,12 @@ async function main() {
   const role = projectRole(api.call, project());
   // Ctrl+C, a kill or a closed terminal mid-run still puts the role back as it was; a second
   // signal while that runs is ignored, so it cannot cut the restore short.
-  let stopping = false;
-  const onSignal = async (signal) => {
-    if (stopping) return;
-    stopping = true;
-    if (wasAdmin !== undefined) await restoreRole(role, wasAdmin).catch(() => undefined);
-    process.exit(EXIT_CODES[signal]);
+  let stopping = null;
+  const onSignal = (signal) => {
+    stopping ??= (async () => {
+      if (wasAdmin !== undefined) await restoreRole(role, wasAdmin).catch(() => undefined);
+      process.exit(EXIT_CODES[signal]);
+    })();
   };
   for (const signal of Object.keys(EXIT_CODES)) process.on(signal, onSignal);
   await attempt(errors, async () => {
@@ -330,6 +330,8 @@ async function main() {
   });
   // The site ends as the recorder found it: the user in the Administrators role, or not.
   if (wasAdmin !== undefined) await attempt(errors, () => restoreRole(role, wasAdmin));
+  // A signal's restore still needs the API page: let it finish and exit.
+  if (stopping !== null) await stopping;
   for (const signal of Object.keys(EXIT_CODES)) process.removeListener(signal, onSignal);
   await attempt(errors, () => api.close());
   const video = page?.video();

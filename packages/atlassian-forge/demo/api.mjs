@@ -88,20 +88,21 @@ export async function isJiraAdmin(call) {
  * waits for the one before, so a restore never races a removal still in flight. */
 export function projectRole(call, projectKey) {
   let pending = Promise.resolve();
-  let last = false;
+  let restoring = null;
   const set = (on) => {
-    if (last) return Promise.reject(new Error('the role was already restored: no more changes'));
+    if (restoring !== null)
+      return Promise.reject(new Error('the role was already restored: no more changes'));
     const change = pending.then(() => setProjectAdmin(call, projectKey, on));
     pending = change.catch(() => undefined);
     return change;
   };
   return {
     set,
-    /** The final change: every later `set` is refused, so nothing can follow a restore. */
+    /** The final change: every later `set` is refused, so nothing can follow it, and every call
+     * waits for the same restore. */
     restore: (on) => {
-      const change = set(on);
-      last = true;
-      return change;
+      restoring ??= set(on);
+      return restoring;
     },
     isMember: () => isProjectAdmin(call, projectKey),
     canAdminister: () => canAdministerProject(call, projectKey),

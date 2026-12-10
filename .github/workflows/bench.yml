@@ -462,7 +462,7 @@ jobs:
           git config user.name "$bot"
           git config user.email "$id+$bot@users.noreply.github.com"
           git switch --create "$NUMBERS_BRANCH"
-          git add -- packages/eval/published-bench README.md packages/eval/METHOD.md MODEL_CARD.md assets/readme
+          git add -- packages/eval/published-bench README.md packages/eval/METHOD.md MODEL_CARD.md MODEL_CARD_NANO.md assets/readme
           # Nothing left out of the commit: propose checked every change.
           [ -z "$(git status --porcelain=v1 --untracked-files=all | grep -v '^[MADR] ' || true)" ] \
             || { echo "::error::a change was left out of the commit"; git status --short; exit 1; }

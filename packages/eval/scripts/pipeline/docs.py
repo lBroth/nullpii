@@ -15,7 +15,7 @@ from collections.abc import Callable
 from pipeline import blocks_ab1 as ab1
 from pipeline import blocks_latency as lat
 from pipeline import blocks_r3 as r3
-from pipeline import latency, views
+from pipeline import latency, nano, views
 from pipeline.prose import pct
 
 Block = Callable[[views.Bench], str]
@@ -24,6 +24,7 @@ Block = Callable[[views.Bench], str]
 README = "README.md"
 METHOD = "packages/eval/METHOD.md"
 MODEL_CARD = "MODEL_CARD.md"
+MODEL_CARD_NANO = "MODEL_CARD_NANO.md"
 FIGURES = "assets/readme"
 RAW = "https://raw.githubusercontent.com/lBroth/nullpii/main/assets/readme/"
 ALT_LISTED = 5
@@ -300,6 +301,17 @@ def card_limits(b: views.Bench) -> str:
             " (AB-1). Do not make it your only privacy control.\n" + CARD_LIMITS)
 
 
+# MODEL_CARD_NANO: the card's regions, from nullpii-nano's own run (`nano.py`)
+
+def nano_card(block: Block) -> Block:
+    """`block` rendered from nullpii-nano's run, whatever outputs are
+    rendered; a bullet saying it was not measured while there is none."""
+    def rendered(b: views.Bench) -> str:
+        measured = nano.load()
+        return f"- {nano.NOT_MEASURED}" if measured is None else block(measured)
+    return rendered
+
+
 # The registry ---------------------------------------------------------------------
 
 BLOCKS: dict = {
@@ -351,5 +363,10 @@ BLOCKS: dict = {
         "card-ab1": card_ab1,
         "card-r3": card_r3,
         "card-limits": card_limits,
+    },
+    MODEL_CARD_NANO: {
+        "card-ab1": nano_card(card_ab1),
+        "card-r3": nano_card(card_r3),
+        "card-limits": nano_card(card_limits),
     },
 }

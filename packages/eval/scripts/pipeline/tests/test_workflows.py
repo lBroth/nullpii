@@ -251,6 +251,17 @@ def test_the_model_cards_token_is_the_huggingface_environments():
     assert all("HF_MODEL_CARD_TOKEN" not in t for n, t in _jobs(WORKFLOWS / "release.yml").items() if n != "model-card")
 
 
+def test_the_nano_model_is_built_without_a_secret_and_published_with_its_own_token():
+    jobs = _jobs(WORKFLOWS / "release.yml")
+    build, publish = jobs["nano-build"], jobs["nano-publish"]
+    assert "secrets." not in build and "environment" not in build
+    assert "fetch_shrink_inputs.py" in build and "shrink_model.py" in build and "requirements-shrink.txt" in build
+    assert "name: huggingface" in publish and "secrets.HF_NANO_TOKEN" in publish and "timeout-minutes:" in publish
+    assert "needs: [nano-build, publish, publish-gateway]" in publish and "contains(github.ref_name, '-')" in publish
+    assert "model-card --model nano" in publish and "--weights" in publish and "--upload" in publish
+    assert all("HF_NANO_TOKEN" not in t for n, t in jobs.items() if n != "nano-publish")
+
+
 def test_two_runs_of_one_ref_never_overlap_and_another_ref_never_evicts_mains():
     text = BENCH.read_text(encoding="utf-8")
     assert "  group: bench-${{ github.ref }}\n  cancel-in-progress: false" in text

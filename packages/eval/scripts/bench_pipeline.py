@@ -39,9 +39,10 @@
   measured-differs
              exit 3 when published-bench says it measured another nullpii
              version or model than a run did (a numbers PR is due), 0 when not
-  model-card check that MODEL_CARD.md is the card of the release being
-             tagged, and with --upload put it on the model repository
-             (pipeline/card.py)
+  model-card check that a model card (MODEL_CARD.md, or --model nano's
+             MODEL_CARD_NANO.md) is the card of the release being tagged,
+             and with --upload put it on the model repository, with the
+             nano model's --weights for nano (pipeline/card.py)
   latency-run
              print a latency harness file as published-bench/latency/
              latency.json keeps a run of nullpii: aggregates only, no local
@@ -74,8 +75,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from pipeline import (  # noqa: E402
-    artifact, build, capture, card, compare, frozen, latency, parts, proposal, recipe, render, reproduce, settings,
-    texts, views,
+    artifact, build, capture, card, compare, frozen, latency, models, parts, proposal, recipe, render, reproduce,
+    settings, texts, views,
 )
 from pipeline.parts import Shard  # noqa: E402
 from pipeline.prose import RenderError  # noqa: E402
@@ -414,12 +415,13 @@ def cmd_measured_differs(args: argparse.Namespace) -> int:
 
 
 def cmd_model_card(args: argparse.Namespace) -> None:
+    model = models.MODELS[args.model]
     try:
-        checked = card.check(views.ROOT, args.tag)
+        checked = card.check(views.ROOT, args.tag, model, args.weights)
         if args.upload:
             print(card.upload(views.ROOT, checked))
         else:
-            print(f"model-card: {card.CARD} is the card of {checked.version}; not uploaded (no --upload)")
+            print(f"model-card: {model.card} is the card of {checked.version}; not uploaded (no --upload)")
     except card.CardError as e:
         raise SystemExit(f"model-card: {e}") from e
 
@@ -512,7 +514,10 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--run", type=_path, required=True, help="a run's out (its MEASURED.json)")
     s = sub.add_parser("model-card")
     s.add_argument("--tag", required=True, help="the release tag, vX.Y.Z")
-    s.add_argument("--upload", action="store_true", help=f"upload it to {card.MODEL_REPO} (token: {card.TOKEN_ENV})")
+    s.add_argument("--model", choices=tuple(models.MODELS), default=models.FULL.key)
+    s.add_argument("--weights", type=_path, help="nano: the built model directory, checked and uploaded with the card")
+    s.add_argument("--upload", action="store_true",
+                   help=", ".join(f"{m.key}: upload it to {m.repo} (token: {m.token_env})" for m in models.MODELS.values()))
     s = sub.add_parser("latency-run")
     s.add_argument("--harness", type=_path, required=True, help="a file `harness.mjs latency --out` wrote")
     return p

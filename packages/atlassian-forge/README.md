@@ -26,20 +26,17 @@ The page and its calls are for Jira admins only, checked on the server as the ca
 
 ## Build
 
-The app ships a smaller copy of the nullpii 0.5 model, so that it fits Forge's 100 MB limit: 43,000 vocabulary pieces instead of 250,000, weights quantised to 4 bits, 82 MB instead of 1.2 GB. To build it, download:
-
-- from Hugging Face `lBroth/nullpii`, revision `5dd3c7991483c3b1bccb68beba53890d24cbd2d3`: `model.onnx`, `tokenizer.json`, `tokenizer_config.json`, `gliner_config.json`;
-- from Hugging Face `nvidia/Nemotron-PII`, revision `b70ffaf5ff39e079776134c5bf4381f00a9fd1ed`: `data/train-00000-of-00001.parquet`;
-- [`wikitext-2-raw-v1.zip`](https://huggingface.co/datasets/ggml-org/ci/resolve/927b3642933080f1b0e811e2f916e14c292992f9/wikitext-2-raw-v1.zip) (WikiText-2 raw), and unzip `wiki.train.raw`.
-
-Then, with Python 3.12:
+The app ships a smaller copy of the nullpii 0.5 model, so that it fits Forge's 100 MB limit: 43,000 vocabulary pieces instead of 250,000, weights quantised to 4 bits, 82 MB instead of 1.2 GB. It is published on Hugging Face as [`lBroth/nullpii-nano`](https://huggingface.co/lBroth/nullpii-nano), with its card ([`MODEL_CARD_NANO.md`](../../MODEL_CARD_NANO.md)); the release builds and uploads it (`release.yml`, jobs `nano-build` and `nano-publish`). To build it yourself, with Python 3.12:
 
 ```sh
 pip install -r requirements-shrink.txt
+python scripts/fetch_shrink_inputs.py <inputs dir>   # prints the three inputs' paths
 python scripts/shrink_model.py <nullpii model dir> <Nemotron-PII train parquet> <wiki.train.raw> <out dir>
 npm install
 node scripts/package.mjs <out dir> out
 ```
+
+`fetch_shrink_inputs.py` downloads, from Hugging Face: `lBroth/nullpii`'s `model.onnx`, `tokenizer.json`, `tokenizer_config.json` and `gliner_config.json`; `nvidia/Nemotron-PII`'s `data/train-00000-of-00001.parquet`; and `ggml-org/ci`'s `wikitext-2-raw-v1.zip` (WikiText-2 raw, CC-BY-SA-3.0, used only to choose vocabulary pieces), from which it takes `wiki.train.raw`.
 
 [`nano-model.json`](nano-model.json) pins every input and every file built, by SHA-256. `shrink_model.py` checks the inputs, and fails when it builds other files than the pinned ones; `package.mjs` refuses a model directory whose files are not the pinned ones. With the locked versions the script always builds the same files on the same platform (`model.onnx` SHA-256 `e81a0614…`). `out/` is what Forge uploads (`app.package.path` in `manifest.yml`).
 

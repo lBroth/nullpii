@@ -8,7 +8,9 @@ name: release
 # gateway and the Claude Code mod all carry the tag's version, then
 # publishes both npm packages with provenance and creates the GitHub
 # Release, then builds and pushes the gateway image (gateway-docker.yml)
-# and uploads the model card to Hugging Face (the model-card job).
+# and uploads the model card to Hugging Face (the model-card job), and
+# builds nullpii-nano from its pinned inputs and uploads it with its card
+# (the nano-build and nano-publish jobs).
 # A pre-release tag (`v0.6.0-rc.1`) publishes to npm under the `next`
 # dist-tag, as a GitHub pre-release, and moves no `latest` image tag.
 #
@@ -298,6 +300,91 @@ jobs:
             exit 1
           fi
           python -I packages/eval/scripts/bench_pipeline.py model-card --tag "$GITHUB_REF_NAME" --upload
+
+  nano-build:
+    # Builds nullpii-nano, the smaller model the Jira app ships, from the
+    # inputs packages/atlassian-forge/nano-model.json pins (downloaded at
+    # their pinned revisions and checked by SHA-256; all public), and fails
+    # unless shrink_model.py builds exactly the files it pins. No secret:
+    # the files go to nano-publish as an artifact.
+    name: build nullpii-nano
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      HF_HUB_DISABLE_PROGRESS_BARS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --require-hashes --only-binary ':all:' -r packages/atlassian-forge/requirements-shrink.txt
+      - name: Fetch the pinned inputs and build the pinned files
+        working-directory: packages/atlassian-forge
+        run: |
+          read -r model nemotron wikitext < <(python -I scripts/fetch_shrink_inputs.py "$RUNNER_TEMP/shrink-inputs")
+          python -I scripts/shrink_model.py "$model" "$nemotron" "$wikitext" "$RUNNER_TEMP/nano"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nano-model
+          path: ${{ runner.temp }}/nano/
+          if-no-files-found: error
+          retention-days: 7
+
+  nano-publish:
+    # The built files and MODEL_CARD_NANO.md go up to lBroth/nullpii-nano in
+    # one commit, read back at that commit; nothing is uploaded when the
+    # repository already holds them. `model-card --model nano` refuses
+    # unless the tag is the package's version and the highest release, the
+    # card's Files table and the built files are what nano-model.json pins,
+    # published-bench/nano/ holds a run of the pipeline that measured this
+    # model in this major.minor (measured by hand, on minor releases), and
+    # the card's regions say what it holds.
+    #
+    # The token is HF_NANO_TOKEN, a secret of the `huggingface` environment:
+    # a fine-grained Hugging Face token with write access to
+    # lBroth/nullpii-nano only. The owner creates the repository (public)
+    # and the token on huggingface.co, then adds the secret there.
+    name: nullpii-nano on Hugging Face
+    needs: [nano-build, publish, publish-gateway]
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    environment:
+      name: huggingface
+      url: https://huggingface.co/lBroth/nullpii-nano
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the release tags, to check this is the highest
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --require-hashes --only-binary ':all:' -r packages/eval/requirements-pipeline.txt
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nano-model
+          path: ${{ runner.temp }}/nano
+      - name: Upload nullpii-nano and MODEL_CARD_NANO.md
+        env:
+          HF_NANO_TOKEN: ${{ secrets.HF_NANO_TOKEN }}
+          HF_HUB_DISABLE_TELEMETRY: '1'
+          HF_HUB_DISABLE_PROGRESS_BARS: '1'
+        run: |
+          if [ -z "$HF_NANO_TOKEN" ]; then
+            echo "::error::the HF_NANO_TOKEN secret of the huggingface environment is not set: create a fine-grained Hugging Face token with write access to lBroth/nullpii-nano only, add it to that environment, then re-run this job"
+            exit 1
+          fi
+          python -I packages/eval/scripts/bench_pipeline.py model-card --model nano --tag "$GITHUB_REF_NAME" \
+            --weights "$RUNNER_TEMP/nano" --upload
 
   github-release:
     name: create GitHub Release

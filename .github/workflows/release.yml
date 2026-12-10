@@ -174,9 +174,41 @@ jobs:
           name: sbom
           path: bom.json
 
+  nano-card:
+    # What nano-publish uploads after the packages are out, checked before
+    # anything is published, so that a release never stops half done:
+    # `model-card --model nano`, which uploads nothing here, refuses unless the tag is
+    # the highest release, MODEL_CARD_NANO.md's Files table is what
+    # nano-model.json pins, published-bench/nano/ holds a run of the
+    # pipeline that measured that build in this major.minor, and the card's
+    # regions say what it holds. nano-build checks the built files. So a
+    # release (not a pre-release) is tagged only once a nano run of its
+    # major.minor is committed in published-bench/nano/: until the first
+    # one is, every release stops here, by design.
+    name: nullpii-nano card check
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the release tags, to check this is the highest
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --require-hashes --only-binary ':all:' -r packages/eval/requirements-pipeline.txt
+      - name: Check MODEL_CARD_NANO.md and published-bench/nano/
+        if: ${{ !contains(github.ref_name, '-') }}
+        run: python -I packages/eval/scripts/bench_pipeline.py model-card --model nano --tag "$GITHUB_REF_NAME"
+
   publish:
     name: npm publish --provenance
-    needs: verify
+    # Nothing is published until nullpii-nano is built as pinned and its
+    # card checked (nano-build, nano-card).
+    needs: [verify, nano-build, nano-card]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -415,7 +447,7 @@ jobs:
     # reviewer (the owner), deployment tags `v*.*.*` only, then the two
     # secrets. Nothing deploys until the owner approves the job.
     name: Jira app to Forge production
-    needs: nano-build
+    needs: [nano-build, nano-card]
     if: ${{ github.event_name == 'push' && !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30

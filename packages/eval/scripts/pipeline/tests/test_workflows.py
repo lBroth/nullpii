@@ -284,7 +284,7 @@ def test_every_release_job_holding_a_secret_runs_in_its_environment():
 def test_the_jira_app_is_deployed_with_the_built_model_after_the_owners_approval():
     jobs = _jobs(RELEASE)
     job = jobs["forge-deploy"]
-    assert _needs(job) == ["nano-build"]
+    assert _needs(job) == ["nano-build", "nano-card"]
     assert "github.event_name == 'push'" in job and "!contains(github.ref_name, '-')" in job
     assert "name: forge-production" in job and "timeout-minutes:" in job
     assert all(f"{name}: ${{{{ secrets.{name} }}}}" in job for name in FORGE_SECRETS)
@@ -294,6 +294,19 @@ def test_the_jira_app_is_deployed_with_the_built_model_after_the_owners_approval
     assert '"@forge/cli": "16.1.0"' in (views.ROOT / "packages/atlassian-forge/deploy/package.json").read_text()
     assert "npm ci --ignore-scripts" in job and "forge settings set usage-analytics false" in job
     assert "forge deploy --non-interactive --environment production" in job
+
+
+def test_nothing_is_published_before_the_nano_model_is_built_and_its_card_checked():
+    jobs = _jobs(RELEASE)
+    assert _needs(jobs["publish"]) == ["verify", "nano-build", "nano-card"]
+    card = jobs["nano-card"]
+    assert "secrets." not in card and "environment" not in card and "fetch-depth: 0" in card
+    assert 'model-card --model nano --tag "$GITHUB_REF_NAME"\n' in card and "--upload" not in card
+
+    def upstream(name: str) -> set[str]:
+        return {n for d in _needs(jobs[name]) for n in (d, *upstream(d))}
+    publishers = ("publish", "publish-gateway", "model-card", "nano-publish", "github-release", "image", "forge-deploy")
+    assert all({"nano-build", "nano-card"} <= upstream(n) for n in publishers)
 
 
 def test_a_manual_release_run_only_builds_the_nano_model():

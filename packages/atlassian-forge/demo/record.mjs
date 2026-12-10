@@ -212,9 +212,6 @@ async function askRovo(page, key) {
   await shot(page, 'highlight-3-rovo');
 }
 
-/** Clears earlier runs' issues, which would crowd the board, makes sure the refusal (L4b) can show
- * and puts the user in the project's Administrators role. Returns the key of the seeded issue the
- * board tour opens. */
 /** Waits until Jira's permission check sees the role taken away: it does a few seconds late. */
 async function untilNotAdmin(role, failure) {
   const deadline = Date.now() + ROLE_SETTLE_MS;
@@ -224,6 +221,9 @@ async function untilNotAdmin(role, failure) {
   }
 }
 
+/** Clears earlier runs' issues, which would crowd the board, makes sure the refusal (L4b) can show
+ * and puts the user in the project's Administrators role. Returns the key of the seeded issue the
+ * board tour opens. */
 async function prepare(call, role) {
   const [seeded] = await issuesNamed(call, project(), SEEDED_ISSUE);
   if (!seeded) throw new Error(`no "${SEEDED_ISSUE}" in ${project()}: run seed.mjs first`);
@@ -267,7 +267,7 @@ async function perform(page, role, seeded) {
 /** Puts the user's Administrators role back as it was before the run; says so loudly if it cannot. */
 async function restoreRole(role, wasAdmin) {
   try {
-    await role.set(wasAdmin);
+    await role.restore(wasAdmin);
     if ((await role.isMember()) !== wasAdmin) throw new Error('the role did not change back');
   } catch (error) {
     const fix = wasAdmin ? 'add yourself back to' : 'remove yourself from';

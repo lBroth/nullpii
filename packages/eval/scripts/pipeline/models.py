@@ -118,6 +118,8 @@ MODELS = {m.key: m for m in (FULL, NANO)}
 
 
 def sha256(path: Path) -> str:
+    # The Jira app's model-build scripts share their own (nano_pins.py): the
+    # pipeline never imports another package's scripts, only nano-model.json.
     with path.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
 

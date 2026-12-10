@@ -13,7 +13,6 @@ The pieces kept, in this order:
   4. the rest by the tokenizer's own unigram score, European scripts only.
 """
 import collections
-import hashlib
 import json
 import re
 import shutil
@@ -29,9 +28,11 @@ from onnx import numpy_helper
 from onnxruntime.quantization.matmul_nbits_quantizer import DefaultWeightOnlyQuantConfig, MatMulNBitsQuantizer
 from tokenizers import Tokenizer
 
-# Every input's SHA-256 and the files this script must build: the nano model's pins, which
-# package.mjs and the eval pipeline read too.
-PINS = Path(__file__).resolve().parents[1] / "nano-model.json"
+# Every input's SHA-256 and the files this script must build are the nano model's pins
+# (nano-model.json), which package.mjs and the eval pipeline read too.
+# Run with `python -I`, which leaves this directory off sys.path: the shared helpers are here.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from nano_pins import PINS, read_pins, sha256  # noqa: E402
 VOCAB_SIZE = 43_000
 CORPUS_TOP = 16_000
 SPECIALS = [0, 1, 2, 3]
@@ -168,11 +169,6 @@ def quantise(m: onnx.ModelProto) -> onnx.ModelProto:
     return q.model.model
 
 
-def sha256(path: Path) -> str:
-    with path.open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
-
-
 def check(path: Path, expected: str) -> None:
     if sha256(path) != expected:
         sys.exit(f"{path}: SHA-256 is not {expected[:8]}…, wrong file")
@@ -201,7 +197,7 @@ def main() -> None:
     src, nemotron, wikitext, out = (Path(p) for p in sys.argv[1:])
     if out.exists():
         sys.exit(f"{out} exists; give a new directory")
-    pins = read_json(PINS)
+    pins = read_pins()
     check_inputs(pins["inputs"], src, nemotron, wikitext)
     tok = Tokenizer.from_file(str(src / "tokenizer.json"))
     tok.no_padding()

@@ -8,8 +8,6 @@ against its SHA-256, and prints the paths to give shrink_model.py. All three are
 <new dir>/nemotron.parquet   the Nemotron-PII train split
 <new dir>/wiki.train.raw     WikiText-2 raw, from its zip
 """
-import hashlib
-import json
 import shutil
 import sys
 import zipfile
@@ -17,13 +15,11 @@ from pathlib import Path
 
 from huggingface_hub import hf_hub_download
 
-PINS = Path(__file__).resolve().parents[1] / "nano-model.json"
+# Run with `python -I`, which leaves this directory off sys.path: the shared helpers are here.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from nano_pins import read_pins, sha256  # noqa: E402
+
 MODEL_DIR, NEMOTRON, WIKITEXT, DOWNLOADS = "model", "nemotron.parquet", "wiki.train.raw", "downloads"
-
-
-def sha256(path: Path) -> str:
-    with path.open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
 
 
 def checked(path: Path, expected: str) -> Path:
@@ -62,7 +58,7 @@ def main() -> None:
     out = Path(sys.argv[1])
     if out.exists():
         sys.exit(f"{out} exists; give a new directory")
-    inputs = json.loads(PINS.read_text(encoding="utf-8"))["inputs"]
+    inputs = read_pins()["inputs"]
     downloads = out / DOWNLOADS
     (out / MODEL_DIR).mkdir(parents=True)
     paths = (fetch_model(inputs["model"], out, downloads), fetch_nemotron(inputs["nemotron"], out, downloads),

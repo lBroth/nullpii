@@ -35,7 +35,9 @@ function allBut(kinds: readonly string[]): PiiCategory[] {
   return PII_LABELS.filter((l): l is PiiCategory => l !== 'O' && !kinds.includes(l));
 }
 
-/** The policy is engine-wide: scans run one after another so that each reads its own. */
+/** The policy is engine-wide: scans run one after another so that each reads its own. Module state
+ * against the repo rule, because the engine it guards is one per Forge function instance; a per-call
+ * `disabledCategories` option on core's `sanitize()` would remove it. */
 let lastScan: Promise<unknown> = Promise.resolve();
 
 /** Finds and masks the PII and secrets of `kinds` in `text`. */

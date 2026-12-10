@@ -486,7 +486,11 @@ async function reveal(context: IssueContext): Promise<RevealResult> {
 const resolver = new Resolver();
 resolver.define('getState', ({ context }) => panelState(context as IssueContext));
 resolver.define('rescan', async ({ context }) => {
-  const issueKey = contextIssueKey(context as IssueContext);
+  const issueContext = context as IssueContext;
+  const issueKey = contextIssueKey(issueContext);
+  // The panel hides the button where the app does not scan; a direct call there reads nothing either.
+  const projectId = issueContext.extension?.project?.id;
+  if (!scansProject(await readSettings(), String(projectId ?? ''))) return { queued: false };
   const { id } = await readIssue(issueKey);
   await Promise.all([clearFailure(id), clearAttempts(id)]);
   await queueOnce(issueKey, id);

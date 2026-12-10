@@ -1033,6 +1033,14 @@ describe('the settings', () => {
     expect(await callPanel('getState')).toMatchObject({ status: 'off' });
   });
 
+  it('refuse "Scan again" without reading the issue or taking the lock', async () => {
+    configure({ enabled: false });
+    jira.readStatus = 500;
+    expect(await callPanel('rescan')).toEqual({ queued: false });
+    expect(jira.pushed).toEqual([]);
+    expect(jira.kv.has(QUEUED_KEY)).toBe(false);
+  });
+
   it('leave the Rovo action masking, with nothing edited or queued', async () => {
     configure({ enabled: false });
     expect(await maskedIssue({ issueKey: 'SUP-1' })).toEqual({

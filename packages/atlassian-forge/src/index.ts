@@ -140,11 +140,11 @@ async function giveUp(
 ): Promise<void> {
   // No failure is kept for an issue the settings no longer scan; when that cannot be checked, the
   // failure (a reason and a hash, never text) is kept so the panel can show it.
-  const scanned = await stillScanned(issueKey).catch((err: unknown) => {
+  const left = await leftScope(issueKey).catch((err: unknown) => {
     console.info(`scan of ${issueKey}: project check before giving up failed${statusOf(err)}`);
-    return true;
+    return false;
   });
-  if (!scanned) {
+  if (left) {
     await skipScan(issueKey, issueId);
     return;
   }
@@ -159,12 +159,13 @@ async function giveUp(
   console.info(`scan of ${issueKey} given up after ${attempts} attempts: ${reason}`);
 }
 
-/** Whether the issue is still in a project the settings scan, and in `projectId` when given; a
- * deleted or hidden one counts as scanned, for the caller's deletion check after its writes. */
-async function stillScanned(issueKey: string, projectId?: string): Promise<boolean> {
+/** Whether the issue is now in a project the settings do not scan, or, when given, in another
+ * project than `projectId`. A deleted or hidden issue has not left: the caller's deletion check
+ * after its writes deals with it. */
+async function leftScope(issueKey: string, projectId?: string): Promise<boolean> {
   const { ref, scanned } = await readScope(issueKey);
-  if (ref === null) return true;
-  return (projectId === undefined || ref.projectId === projectId) && scanned;
+  if (ref === null) return false;
+  return !scanned || (projectId !== undefined && ref.projectId !== projectId);
 }
 
 /** Forgets the issue if Jira's delete event marked it: a 404 alone may be a security level. */
@@ -206,24 +207,15 @@ async function skipScan(issueKey: string, issueId: string): Promise<void> {
   console.info(`scan of ${issueKey} skipped: the settings do not scan it`);
 }
 
-/** Scans and redacts the issue; the caller holds its lock. */
+/** Scans and redacts the issue; the caller holds its lock and checked `settings` on the issue's
+ * current project just before taking it. */
 async function scanLocked(
   issueKey: string,
   issueId: string,
+  settings: Settings,
   started: number,
   progress: Progress,
 ): Promise<void> {
-  // Settings first, on the issue's current project: the text is read only where the app scans.
-  const settings = await readSettings();
-  const ref = await readIssueRefIfAny(issueKey);
-  if (ref === null) {
-    await dropNotFound(issueKey, issueId);
-    return;
-  }
-  if (!scansProject(settings, ref.projectId)) {
-    await skipScan(issueKey, issueId);
-    return;
-  }
   // Read under the lock: no other scan of the issue edits it from here on.
   const issue = await readIssue(issueKey);
   if (!scansProject(settings, issue.projectId)) {
@@ -279,7 +271,7 @@ async function scanLocked(
   const rescan = (t: string) => findIn(t, kinds);
   const state = await findingsAfter(v, kinds, text, found, previous, redacted, rescan);
   // The rescan above runs the model again: the issue may have moved since.
-  if (!(await stillScanned(issueKey, issue.projectId))) {
+  if (await leftScope(issueKey, issue.projectId)) {
     await afterStop(issueKey, issueId);
     return;
   }
@@ -343,13 +335,13 @@ async function dropNotFound(issueKey: string, issueId: string | undefined): Prom
 async function runScan(issueKey: string, issueId: string | undefined, retries: number) {
   const started = Date.now();
   // Id and project only: no text is read from an issue the settings no longer scan.
-  const found = await readIssueRefIfAny(issueKey);
-  if (found === null) {
+  const { settings, ref, scanned } = await readScope(issueKey);
+  if (ref === null) {
     await dropNotFound(issueKey, issueId);
     return;
   }
-  const { id } = found;
-  if (!scansProject(await readSettings(), found.projectId)) {
+  const { id } = ref;
+  if (!scanned) {
     await skipScan(issueKey, id);
     return;
   }
@@ -361,7 +353,7 @@ async function runScan(issueKey: string, issueId: string | undefined, retries: n
   }
   const progress: Progress = { attempt: 0, hash: '' };
   try {
-    await scanLocked(issueKey, id, started, progress);
+    await scanLocked(issueKey, id, settings, started, progress);
   } catch (err) {
     await afterFailure(issueKey, id, err, progress, retries);
   } finally {

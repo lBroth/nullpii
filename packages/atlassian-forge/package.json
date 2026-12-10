@@ -28,5 +28,8 @@
     "esbuild": "^0.28.2",
     "nullpii": "file:../..",
     "typescript": "^5.9.3"
+  },
+  "overrides": {
+    "prosemirror-view": "^1.42.3"
   }
 }

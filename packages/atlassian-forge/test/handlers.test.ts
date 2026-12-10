@@ -1026,6 +1026,32 @@ describe('the settings', () => {
     expect(logs).toContain('scan of SUP-1 skipped: the settings do not scan it');
   });
 
+  it('queue a scan again for an issue moved to another scanned project while the model ran', async () => {
+    jira.duringScan = () => {
+      jira.duringScan = null;
+      jira.projectId = '20000';
+    };
+    await scanWithId();
+    expect(jira.writes).toEqual([]);
+    expect(jira.pushed).toEqual([queued]);
+    expect(logs).toContain('scan of SUP-1 dropped: the issue moved during the scan, queued again');
+  });
+
+  it('keep no failure for an issue moved out before the last attempt failed', async () => {
+    configure({ allProjects: false, projectIds: ['10000'] });
+    jira.engineFails = true;
+    await expect(retried(0)).rejects.toThrow('engine failed');
+    await expect(retried(1)).rejects.toThrow('engine failed');
+    jira.engineFails = false;
+    jira.duringScan = () => {
+      jira.projectId = '20000';
+      throw new Error('engine failed');
+    };
+    await retried(2);
+    expect([...jira.kv.keys()].some((k) => k.startsWith('nullpii-failed:'))).toBe(false);
+    expect(logs).toContain('scan of SUP-1 skipped: the settings do not scan it');
+  });
+
   it('queue a scan again when the kinds changed just before the edit', async () => {
     jira.afterSecret = () => configure({ kinds: ['secret'] });
     await scanWithId();
@@ -1172,6 +1198,13 @@ describe('the settings', () => {
     expect(await callPanel('rescan')).toEqual({ queued: false });
     expect(jira.pushed).toEqual([]);
     expect(jira.kv.has(QUEUED_KEY)).toBe(false);
+  });
+
+  it('refuse "Scan again" for an issue moved out since its panel opened', async () => {
+    configure({ allProjects: false, projectIds: ['10000'] });
+    jira.projectId = '20000';
+    expect(await callPanel('rescan')).toEqual({ queued: false });
+    expect(jira.pushed).toEqual([]);
   });
 
   it('leave the Rovo action masking, with nothing edited or queued', async () => {

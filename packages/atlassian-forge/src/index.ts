@@ -136,16 +136,44 @@ async function giveUp(
   hash: string,
   attempts: number,
 ): Promise<void> {
+  // No failure is kept for an issue the settings no longer scan; when that cannot be checked, the
+  // failure (a reason and a hash, never text) is kept so the panel can show it.
+  if (!(await stillScanned(issueKey).catch(() => true))) {
+    await skipScan(issueKey, issueId);
+    return;
+  }
   await writeFailure(issueId, reason, hash);
   await clearQueued(issueId);
   console.info(`scan of ${issueKey} given up after ${attempts} attempts: ${reason}`);
 }
 
-/** Whether the issue is still in a project the settings scan; a deleted one is left to the
- * deletion check that follows. */
-async function stillScanned(issueKey: string): Promise<boolean> {
+/** Whether the issue is still in a project the settings scan, and in `projectId` when given; a
+ * deleted one is left to the deletion check that follows. */
+async function stillScanned(issueKey: string, projectId?: string): Promise<boolean> {
   const [settings, ref] = await Promise.all([readSettings(), readIssueRefIfAny(issueKey)]);
-  return ref === null || scansProject(settings, ref.projectId);
+  if (ref === null) return true;
+  return (
+    (projectId === undefined || ref.projectId === projectId) &&
+    scansProject(settings, ref.projectId)
+  );
+}
+
+/** After a scan stopped because the issue moved or the settings changed while it ran: queues the
+ * issue again where its current project is scanned (a move fires no scan of its own), else drops
+ * the scan. */
+async function afterStop(issueKey: string, issueId: string): Promise<void> {
+  const [settings, ref] = await Promise.all([readSettings(), readIssueRefIfAny(issueKey)]);
+  if (ref === null) {
+    await dropNotFound(issueKey, issueId);
+    return;
+  }
+  if (!scansProject(settings, ref.projectId)) {
+    await skipScan(issueKey, issueId);
+    return;
+  }
+  await clearAttempts(issueId);
+  await queueScan(issueKey, issueId);
+  console.info(`scan of ${issueKey} dropped: the issue moved during the scan, queued again`);
 }
 
 /** Drops a scan whose kinds an admin changed while it ran, and queues the issue again. */
@@ -210,7 +238,7 @@ async function scanLocked(
     return;
   }
   if (moved.projectId !== issue.projectId || !scansProject(now, moved.projectId)) {
-    await skipScan(issueKey, issueId);
+    await afterStop(issueKey, issueId);
     return;
   }
   if (!sameKinds(now.kinds, kinds)) {
@@ -224,7 +252,7 @@ async function scanLocked(
   }
   // Nothing edited: the issue may have left the scanned projects since the check after the model.
   if (redacted === NOT_SCANNED || (redacted === null && !(await stillScanned(issueKey)))) {
-    await skipScan(issueKey, issueId);
+    await afterStop(issueKey, issueId);
     return;
   }
   const v = __NULLPII_VERSION__;
@@ -234,9 +262,9 @@ async function scanLocked(
   }
   const rescan = (t: string) => findIn(t, kinds);
   const state = await findingsAfter(v, kinds, text, found, previous, redacted, rescan);
-  // The rescan above runs the model again: the issue may have left the scanned projects since.
-  if (!(await stillScanned(issueKey))) {
-    await skipScan(issueKey, issueId);
+  // The rescan above runs the model again: the issue may have moved since.
+  if (!(await stillScanned(issueKey, issue.projectId))) {
+    await afterStop(issueKey, issueId);
     return;
   }
   await writeState(issueId, state);
@@ -539,11 +567,14 @@ resolver.define('getState', ({ context }) => panelState(context as IssueContext)
 resolver.define('rescan', async ({ context }) => {
   const issueContext = context as IssueContext;
   const issueKey = contextIssueKey(issueContext);
-  // The panel hides the button where the app does not scan; a direct call there reads nothing either.
+  // The panel hides the button where the app does not scan; a direct call there reads nothing
+  // either. Then the issue's current project: it may have moved since the panel opened.
+  const settings = await readSettings();
   const projectId = issueContext.extension?.project?.id;
-  if (!scansProject(await readSettings(), String(projectId ?? ''))) return { queued: false };
-  const id = issueContext.extension?.issue?.id ?? (await readIssueRefIfAny(issueKey))?.id;
-  if (id === undefined) return { queued: false };
+  if (!scansProject(settings, String(projectId ?? ''))) return { queued: false };
+  const ref = await readIssueRefIfAny(issueKey);
+  if (ref === null || !scansProject(settings, ref.projectId)) return { queued: false };
+  const id = issueContext.extension?.issue?.id ?? ref.id;
   await Promise.all([clearFailure(id), clearAttempts(id)]);
   await queueOnce(issueKey, id);
   return { queued: true };

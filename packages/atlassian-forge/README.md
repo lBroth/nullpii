@@ -41,7 +41,7 @@ npm install
 node scripts/package.mjs <out dir> out
 ```
 
-The script checks the SHA-256 of every input. With the locked versions it always builds the same files (`model.onnx` SHA-256 `e81a0614…`). `out/` is what Forge uploads (`app.package.path` in `manifest.yml`).
+[`nano-model.json`](nano-model.json) pins every input and every file built, by SHA-256. `shrink_model.py` checks the inputs, and fails when it builds other files than the pinned ones; `package.mjs` refuses a model directory whose files are not the pinned ones. With the locked versions the script always builds the same files on the same platform (`model.onnx` SHA-256 `e81a0614…`). `out/` is what Forge uploads (`app.package.path` in `manifest.yml`).
 
 ## Scopes
 

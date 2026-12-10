@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Builds the small model the Jira app ships, from the nullpii 0.5 weights: the vocabulary cut
-from 250,000 pieces to 43,000 and the weights quantised to 4 bits, 1.2 GB down to about 82 MB.
+"""Builds the small model the Jira app ships, from the nullpii 0.5 weights: a smaller vocabulary
+and quantised weights, as nano-model.json's `build` sets them (pieces kept, bits, block size).
 
   python scripts/shrink_model.py <nullpii model dir> <Nemotron-PII train parquet> <wiki.train.raw> <out dir>
 
@@ -8,7 +8,7 @@ The pieces kept, in this order:
   1. the specials and the pieces of nullpii's label prompts, which must stay exact;
   2. every single character that is a symbol, punctuation or digit, a letter of a European
      script, or found in the corpus;
-  3. the 16,000 pieces most frequent in the corpus: the Nemotron-PII train split (the model's
+  3. the `corpus_top` pieces most frequent in the corpus: the Nemotron-PII train split (the model's
      own training data) and WikiText-2 (English Wikipedia);
   4. the rest by the tokenizer's own unigram score, European scripts only.
 """
@@ -33,15 +33,18 @@ from tokenizers import Tokenizer
 # Run with `python -I`, which leaves this directory off sys.path: the shared helpers are here.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from nano_pins import PINS, read_pins, sha256  # noqa: E402
-VOCAB_SIZE = 43_000
-CORPUS_TOP = 16_000
+
+# What the build keeps and how it quantises: pinned with the files it must produce.
+BUILD = read_pins()["build"]
+VOCAB_SIZE = BUILD["vocabulary"]
+CORPUS_TOP = BUILD["corpus_top"]
 SPECIALS = [0, 1, 2, 3]
 FIRST_PIECE, ADDED_FIRST = 4, 250_001  # ids from 250,001 on are added tokens
 ADDED_KEPT = [250_101, 250_102, 250_103, 250_104]
 CLASS_TOKEN_CONSTANT = "/core/Constant_2_output_0"
 CHUNK_CHARS = 4_000
 BATCH = 2_000
-QUANT_BITS, QUANT_BLOCK = 4, 64
+QUANT_BITS, QUANT_BLOCK = BUILD["bits"], BUILD["block"]
 QUANT_ACCURACY_LEVEL = 0  # unset: the runtime picks the compute type
 WORD_START = "\u2581"
 OUT_DIR_MODE = 0o755  # mkdtemp makes it 0700

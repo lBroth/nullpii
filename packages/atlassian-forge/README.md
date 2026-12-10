@@ -26,7 +26,7 @@ The page and its calls are for Jira admins only, checked on the server as the ca
 
 ## Build
 
-The app ships a smaller copy of the nullpii 0.5 model, so that it fits Forge's 100 MB limit: 43,000 vocabulary pieces instead of 250,000, weights quantised to 4 bits, 82 MB instead of 1.2 GB. It is published on Hugging Face as [`lBroth/nullpii-nano`](https://huggingface.co/lBroth/nullpii-nano), with its card ([`MODEL_CARD_NANO.md`](../../MODEL_CARD_NANO.md)); the release builds and uploads it (`release.yml`, jobs `nano-build` and `nano-publish`). To build it yourself, with Python 3.12:
+The app ships a smaller copy of the nullpii 0.5 model, so that it fits Forge's 100 MB limit: a smaller vocabulary and quantised weights, as [`nano-model.json`](nano-model.json)'s `build` sets them. It is published on Hugging Face as [`lBroth/nullpii-nano`](https://huggingface.co/lBroth/nullpii-nano), with its card ([`MODEL_CARD_NANO.md`](../../MODEL_CARD_NANO.md)); the release builds and uploads it (`release.yml`, jobs `nano-build` and `nano-publish`). To build it yourself, with Python 3.12:
 
 ```sh
 pip install -r requirements-shrink.txt

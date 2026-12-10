@@ -27,6 +27,7 @@ from pipeline import settings
 
 DEFAULTS = "src/defaults.ts"
 NANO_PINS = "packages/atlassian-forge/nano-model.json"
+BYTES_PER_MB = 1_000_000
 REVISION = re.compile(r"^export const DEFAULT_MODEL_REVISION = '([0-9a-f]{40})';$", re.MULTILINE)
 REPO = re.compile(r"^export const DEFAULT_MODEL_REPO = '([^']+)';$", re.MULTILINE)
 HASHES = re.compile(r"^export const DEFAULT_MODEL_SHA256[^=]*= \{\n(.*?)\n\};$", re.MULTILINE | re.DOTALL)
@@ -77,6 +78,29 @@ def nano_pins(root: Path) -> Pins:
     if not files or not all(SHA256.fullmatch(sha) for sha in files.values()):
         raise ModelError(f"{NANO_PINS}: every file needs a 64-hex sha256")
     return Pins(data["repo"], files, nano_identity(data["repo"], files))
+
+
+@dataclass(frozen=True)
+class NanoBuild:
+    """How nullpii-nano is built (nano-model.json's `build`) and the size of
+    its files: what the docs say of it, rendered rather than written."""
+
+    vocabulary: int
+    corpus_top: int
+    bits: int
+    block: int
+    bytes: int
+
+    @property
+    def megabytes(self) -> int:
+        return round(self.bytes / BYTES_PER_MB)
+
+
+def nano_build(root: Path) -> NanoBuild:
+    data = json.loads((root / NANO_PINS).read_text(encoding="utf-8"))
+    b = data["build"]
+    return NanoBuild(b["vocabulary"], b["corpus_top"], b["bits"], b["block"],
+                     sum(pin["bytes"] for pin in data["files"].values()))
 
 
 @dataclass(frozen=True)

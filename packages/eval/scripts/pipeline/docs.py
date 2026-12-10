@@ -15,7 +15,7 @@ from collections.abc import Callable
 from pipeline import blocks_ab1 as ab1
 from pipeline import blocks_latency as lat
 from pipeline import blocks_r3 as r3
-from pipeline import compare, latency, nano, parity, views
+from pipeline import compare, latency, models, nano, parity, views
 from pipeline.prose import f3, pct
 
 Block = Callable[[views.Bench], str]
@@ -330,14 +330,21 @@ def _nano_column(b: views.Bench) -> list[str]:
     ]
 
 
+def nano_build() -> str:
+    """What nullpii-nano is, from nano-model.json: never written by hand."""
+    nb = models.nano_build(views.ROOT)
+    return (f"{NANO_LINK} keeps {nb.vocabulary:,} vocabulary pieces and quantises the weights to {nb.bits} bits:"
+            f" its four files are {nb.megabytes} MB.")
+
+
 def nano_table(b: views.Bench) -> str:
-    """The full model's and nullpii-nano's numbers side by side, or that
-    nullpii-nano was not measured."""
+    """What nullpii-nano is, then the full model's and its numbers side by
+    side, or that it was not measured."""
     n = b.nano
     if n is None:
-        return f"{NANO_LINK}: {nano.NOT_MEASURED}"
+        return f"{nano_build()} {nano.NOT_MEASURED}"
     lines = [
-        f"{NANO_LINK}, measured on the same sets, on the CPU ({', '.join(n.measured.get('cpus', []))}), by a run"
+        f"{nano_build()} Measured on the same sets, on the CPU ({', '.join(n.measured.get('cpus', []))}), by a run"
         " of the benchmark pipeline on a local machine:",
         "",
         f"| What | nullpii {b.version} | nullpii-nano, nullpii {n.version} |",
@@ -380,8 +387,9 @@ def method_parity(b: views.Bench) -> str:
 
 
 def card_nano(b: views.Bench) -> str:
-    head = (f"{NANO_LINK} is a copy of this model with 4-bit weights and a 43,000-piece vocabulary, for hosts where"
-            " 1.2 GB is too much.")
+    nb = models.nano_build(views.ROOT)
+    head = (f"{NANO_LINK} is a copy of this model with {nb.bits}-bit weights and a {nb.vocabulary:,}-piece vocabulary,"
+            f" {nb.megabytes} MB, for hosts where this model is too large.")
     n = b.nano
     if n is None:
         return f"{head} {nano.NOT_MEASURED}"
@@ -392,6 +400,14 @@ def card_nano(b: views.Bench) -> str:
             f" {pct(full.me['leak_rate'])}) and keeps {pct(a.me['keep_rate'])} readable ({pct(full.me['keep_rate'])});"
             f" on documents, {r3.config_words(b.headline)}, its macro char-F2 is {f3(small[b.headline])}"
             f" ({f3(large[b.headline])}).")
+
+
+def card_changed(b: views.Bench) -> str:
+    """The nano card's bullet on how it differs from the full model."""
+    nb = models.nano_build(views.ROOT)
+    return (f"- **What changed:** the vocabulary is cut to {nb.vocabulary:,} pieces ({nb.corpus_top:,} of them chosen as the"
+            f" most frequent in the corpus below), and the weights are quantised to {nb.bits} bits (ONNX Runtime's"
+            f" `MatMulNBits`, blocks of {nb.block}). The four files are {nb.megabytes} MB.")
 
 
 def nano_card(block: Block) -> Block:
@@ -459,6 +475,7 @@ BLOCKS: dict = {
         "card-nano": card_nano,
     },
     MODEL_CARD_NANO: {
+        "card-changed": card_changed,
         "card-ab1": nano_card(card_ab1),
         "card-r3": nano_card(card_r3),
         "card-limits": nano_card(card_limits),
@@ -470,5 +487,5 @@ NANO_REGIONS = {
     README: ("nano",),
     METHOD: ("nano", "nano-parity"),
     MODEL_CARD: ("card-nano",),
-    MODEL_CARD_NANO: tuple(BLOCKS[MODEL_CARD_NANO]),
+    MODEL_CARD_NANO: ("card-ab1", "card-r3", "card-limits"),
 }

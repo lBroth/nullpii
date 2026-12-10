@@ -48,6 +48,11 @@ describe('nano-model.json', () => {
       expect(pin.bytes).toBeGreaterThan(0);
     }
     expect(pins.repo).toBe('lBroth/nullpii-nano');
+    // How shrink_model.py builds it; the docs render these figures, never repeat them.
+    for (const key of ['vocabulary', 'corpus_top', 'bits', 'block']) {
+      expect(Number.isInteger(pins.build[key]) && pins.build[key] > 0).toBe(true);
+    }
+    expect(pins.build.corpus_top).toBeLessThan(pins.build.vocabulary);
   });
 
   it('builds from the files of the nullpii model the library pins', () => {

@@ -1,5 +1,11 @@
 {
   "repo": "lBroth/nullpii-nano",
+  "build": {
+    "vocabulary": 43000,
+    "corpus_top": 16000,
+    "bits": 4,
+    "block": 64
+  },
   "files": {
     "model.onnx": {
       "bytes": 81621796,

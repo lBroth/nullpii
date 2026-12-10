@@ -27,18 +27,20 @@ tags:
 
 # nullpii-nano
 
-A smaller copy of the [nullpii detection model](https://huggingface.co/lBroth/nullpii), for hosts where 1.2 GB is too much. The [nullpii Jira app](https://github.com/lBroth/nullpii/tree/main/packages/atlassian-forge) ships it inside Atlassian Forge's 100 MB limit.
+A smaller copy of the [nullpii detection model](https://huggingface.co/lBroth/nullpii), for hosts where the full model is too large. The [nullpii Jira app](https://github.com/lBroth/nullpii/tree/main/packages/atlassian-forge) ships it inside Atlassian Forge's 100 MB limit.
 
 [nullpii](https://lbroth.github.io/nullpii/) hides personal data and secrets in text before the text goes to an LLM, and puts the real values back in the reply. Everything runs on your machine.
 
 - **Base model:** [`lBroth/nullpii`](https://huggingface.co/lBroth/nullpii) at revision `5dd3c7991483c3b1bccb68beba53890d24cbd2d3`, the nullpii 0.5 weights. Nothing was trained again.
-- **What changed:** the vocabulary is cut from 250,000 pieces to 43,000, and the weights are quantised to 4 bits (ONNX Runtime's `MatMulNBits`, blocks of 64). 82 MB instead of 1.2 GB.
-- **Format:** ONNX (`model.onnx`). It needs ONNX Runtime's 4-bit operators from the `com.microsoft` domain, in ONNX Runtime for Node.js and for the web.
+<!-- card-changed:begin -->
+- **What changed:** the vocabulary is cut to 43,000 pieces (16,000 of them chosen as the most frequent in the corpus below), and the weights are quantised to 4 bits (ONNX Runtime's `MatMulNBits`, blocks of 64). The four files are 83 MB.
+<!-- card-changed:end -->
+- **Format:** ONNX (`model.onnx`). It needs ONNX Runtime's `MatMulNBits` operator from the `com.microsoft` domain, in ONNX Runtime for Node.js and for the web.
 - **Licence:** Apache-2.0. The data it comes from is listed below.
 
 ## How it is built
 
-[`shrink_model.py`](https://github.com/lBroth/nullpii/blob/main/packages/atlassian-forge/scripts/shrink_model.py) builds it from the base model's files. It keeps, in this order: the special pieces and the pieces of nullpii's label prompts; every single character that is a symbol, punctuation or a digit, a letter of a European script, or found in the corpus; the 16,000 pieces most frequent in the corpus; then the rest by the tokenizer's own score, European scripts only. The corpus is the Nemotron-PII train split (the base model's own training data) and WikiText-2. Then it quantises the weights.
+[`shrink_model.py`](https://github.com/lBroth/nullpii/blob/main/packages/atlassian-forge/scripts/shrink_model.py) builds it from the base model's files. It keeps, in this order: the special pieces and the pieces of nullpii's label prompts; every single character that is a symbol, punctuation or a digit, a letter of a European script, or found in the corpus; the pieces most frequent in the corpus; then the rest by the tokenizer's own score, European scripts only. The corpus is the Nemotron-PII train split (the base model's own training data) and WikiText-2. Then it quantises the weights.
 
 Every input and every file it builds is pinned by SHA-256 in [`nano-model.json`](https://github.com/lBroth/nullpii/blob/main/packages/atlassian-forge/nano-model.json). The release builds the files from the pinned inputs and uploads them only when they are the pinned ones.
 

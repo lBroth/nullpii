@@ -113,3 +113,21 @@ def test_a_nano_run_of_another_build_is_refused(tmp_path, monkeypatch):
     pinned = models.NANO.pins(views.ROOT).identity
     monkeypatch.setattr(views, "load", lambda source: views.Bench(None, views.RUN_NAMES, {"model": pinned}))
     assert nano.load().measured["model"] == pinned
+
+
+def test_the_nano_build_figures_come_from_nano_model_json():
+    data = json.loads((views.ROOT / models.NANO_PINS).read_text())
+    nb = models.nano_build(views.ROOT)
+    assert (nb.vocabulary, nb.corpus_top, nb.bits, nb.block) == tuple(
+        data["build"][k] for k in ("vocabulary", "corpus_top", "bits", "block"))
+    assert nb.bytes == sum(pin["bytes"] for pin in data["files"].values())
+    assert nb.megabytes == round(nb.bytes / 1_000_000)
+
+
+def test_the_docs_render_the_nano_build_figures(monkeypatch):
+    from pipeline import docs
+    monkeypatch.setattr(models, "nano_build", lambda root: models.NanoBuild(12_345, 678, 3, 32, 9_500_000))
+    b = views.load(views.ROOT / "packages" / "eval" / "published-bench")
+    assert "12,345 pieces (678 of them" in docs.card_changed(b) and "blocks of 32" in docs.card_changed(b)
+    assert "3-bit weights and a 12,345-piece vocabulary, 10 MB" in docs.card_nano(b)
+    assert "keeps 12,345 vocabulary pieces and quantises the weights to 3 bits: its four files are 10 MB" in docs.nano_table(b)

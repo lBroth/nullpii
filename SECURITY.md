@@ -4,6 +4,19 @@
 
 Report it privately: open a [Security Advisory](https://github.com/lBroth/nullpii/security/advisories/new). Reports are handled on a best-effort basis, with no promised response time. Critical and actively exploited issues come first.
 
+## nullpii for Jira (the Forge app)
+
+Report it the same way. Flaws in the Jira app are fixed within the deadlines of Atlassian's [Security Bug Fix Policy](https://developer.atlassian.com/platform/marketplace/security-bugfix-policy/) for cloud apps, counted from the report:
+
+| Severity (CVSS) | Fixed within |
+|---|---|
+| Critical (9.0 and up) | 10 days |
+| High (7.0 to 8.9) | 4 weeks |
+| Medium (4.0 to 6.9) | 12 weeks |
+| Low (below 4.0) | 25 weeks |
+
+The app runs on Atlassian Forge and calls nothing outside Atlassian. It keeps the originals encrypted on the customer's site, visible only to the admins they choose. Jira's History tab still holds the old text.
+
 ## What nullpii protects
 
 - Detection runs locally: nullpii sends your text nowhere. Its only network call is the model download from Hugging Face on first use, and it checks every downloaded file against a SHA-256 written into the library. To avoid even that download, set `NULLPII_MODEL_DIR` to a copy you downloaded before. nullpii does not check the files in that directory: compare them with the hashes in the model card.

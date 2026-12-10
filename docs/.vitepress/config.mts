@@ -111,6 +111,15 @@ export default defineConfig({
           { text: 'Claude Code mod', link: '/guide/claude-code' },
         ],
       },
+      {
+        text: 'For Jira',
+        items: [
+          { text: 'Documentation', link: '/jira/' },
+          { text: 'Privacy policy', link: '/jira/privacy' },
+          { text: 'End-user terms', link: '/jira/terms' },
+          { text: 'Support', link: '/jira/support' },
+        ],
+      },
       { text: 'Benchmark', link: '/method' },
       {
         text: 'About',

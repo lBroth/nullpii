@@ -270,7 +270,8 @@ async function scanLocked(
   }
   const rescan = (t: string) => findIn(t, kinds);
   const state = await findingsAfter(v, kinds, text, found, previous, redacted, rescan);
-  // The rescan above runs the model again: the issue may have moved since.
+  // The rescan above may run the model again (fields the edit left incomplete): the issue may
+  // have moved since.
   if (await leftScope(issueKey, issue.projectId)) {
     await afterStop(issueKey, issueId);
     return;

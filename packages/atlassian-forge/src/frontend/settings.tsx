@@ -71,8 +71,18 @@ function SettingsForm({ data }: { data: SettingsPageData }) {
       .catch((e: unknown) => setResult({ error: message(e) }))
       .finally(() => setSaving(false));
   };
+  // A save replaces an unreadable record: the warning goes with it.
+  const unreadable = data.invalid && !(result !== null && 'settings' in result);
   return (
     <Stack space="space.300">
+      {unreadable && (
+        <SectionMessage appearance="warning" title="The saved settings could not be read">
+          <Text>
+            Scanning is stopped and only Jira admins can see originals. Check the settings below and
+            save them to start again.
+          </Text>
+        </SectionMessage>
+      )}
       <Stack space="space.050">
         <Label labelFor="enabled">Scan and redact issues</Label>
         <Toggle
@@ -155,14 +165,6 @@ function App() {
   return (
     <Stack space="space.300">
       <Intro />
-      {data.invalid && (
-        <SectionMessage appearance="warning" title="The saved settings could not be read">
-          <Text>
-            Scanning is stopped and only Jira admins can see originals. Check the settings below and
-            save them to start again.
-          </Text>
-        </SectionMessage>
-      )}
       <SettingsForm data={data} />
     </Stack>
   );

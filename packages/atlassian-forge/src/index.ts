@@ -136,8 +136,13 @@ async function giveUp(
   hash: string,
   attempts: number,
 ): Promise<void> {
-  // No failure is kept for an issue the settings no longer scan; when that cannot be checked, the
-  // failure (a reason and a hash, never text) is kept so the panel can show it.
+  // No failure is kept for a deleted issue, or one the settings no longer scan; when that cannot be
+  // checked, the failure (a reason and a hash, never text) is kept so the panel can show it.
+  if (await isIssueDeleted(issueId).catch(() => false)) {
+    await forgetIssue(issueId);
+    console.info(`scan of ${issueKey} dropped: Jira deleted the issue`);
+    return;
+  }
   if (!(await stillScanned(issueKey).catch(() => true))) {
     await skipScan(issueKey, issueId);
     return;
@@ -173,7 +178,7 @@ async function afterStop(issueKey: string, issueId: string): Promise<void> {
   }
   await clearAttempts(issueId);
   await queueScan(issueKey, issueId);
-  console.info(`scan of ${issueKey} dropped: the issue moved during the scan, queued again`);
+  console.info(`scan of ${issueKey} dropped: the issue or the settings changed, queued again`);
 }
 
 /** Drops a scan whose kinds an admin changed while it ran, and queues the issue again. */
@@ -250,8 +255,7 @@ async function scanLocked(
     await requeueForKinds(issueKey, issueId);
     return;
   }
-  // Nothing edited: the issue may have left the scanned projects since the check after the model.
-  if (redacted === NOT_SCANNED || (redacted === null && !(await stillScanned(issueKey)))) {
+  if (redacted === NOT_SCANNED) {
     await afterStop(issueKey, issueId);
     return;
   }

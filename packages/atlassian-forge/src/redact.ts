@@ -231,15 +231,14 @@ async function writeOnce(
 }
 
 /** After a throw mid-edit: forget a deleted issue, restore the list if unchanged; keep the record
- * if it changed, moved out of the scanned projects or cannot be read (it may hold the app's
- * edit). */
+ * if it changed, moved, is no longer scanned or cannot be read (it may hold the app's edit). */
 async function settleAfterError(
   issueKey: string,
   issue: Issue,
   previous: readonly OriginalsRecord[],
 ): Promise<void> {
   try {
-    // The project first: an issue no longer where the app scans keeps its record, unread.
+    // The project first: an issue that moved, or is no longer scanned, keeps its record, unread.
     const [settings, ref] = await Promise.all([readSettings(), readIssueRefIfAny(issueKey)]);
     const scanned = ref !== null && ref.projectId === issue.projectId;
     if (ref !== null && !(scanned && scansProject(settings, ref.projectId))) return;

@@ -1034,7 +1034,23 @@ describe('the settings', () => {
     await scanWithId();
     expect(jira.writes).toEqual([]);
     expect(jira.pushed).toEqual([queued]);
-    expect(logs).toContain('scan of SUP-1 dropped: the issue moved during the scan, queued again');
+    expect(logs).toContain(
+      'scan of SUP-1 dropped: the issue or the settings changed, queued again',
+    );
+  });
+
+  it('keep no failure for an issue deleted before the last attempt failed', async () => {
+    jira.engineFails = true;
+    await expect(retried(0)).rejects.toThrow('engine failed');
+    await expect(retried(1)).rejects.toThrow('engine failed');
+    jira.engineFails = false;
+    jira.duringScan = () => {
+      jira.kv.set('nullpii-deleted:10001', { until: Date.now() + 60_000 });
+      throw new Error('engine failed');
+    };
+    await retried(2);
+    expect([...jira.kv.keys()].some((k) => k.startsWith('nullpii-failed:'))).toBe(false);
+    expect(logs).toContain('scan of SUP-1 dropped: Jira deleted the issue');
   });
 
   it('keep no failure for an issue moved out before the last attempt failed', async () => {

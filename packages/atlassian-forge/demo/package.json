@@ -1,0 +1,15 @@
+{
+  "name": "nullpii-forge-demo",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Records the demo video and listing screenshots of nullpii for Jira on a test site.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "login": "node login.mjs",
+    "record": "node record.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.65.2"
+  }
+}

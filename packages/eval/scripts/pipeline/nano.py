@@ -5,12 +5,15 @@
 
 Every render reads it whatever outputs it renders, as it reads the
 latency, so the nano regions of the docs always say what it holds, and
-say that nothing was measured while it holds no run."""
+say that nothing was measured while it holds no run. A run of another
+build than the one nano-model.json pins now is refused: after a re-pin,
+the docs never go on showing the old build's numbers under its name."""
 from __future__ import annotations
 
 from pathlib import Path
 
 from pipeline import models, views
+from pipeline.prose import RenderError
 
 NOT_MEASURED = "nullpii-nano has not been measured by the benchmark pipeline yet."
 
@@ -31,4 +34,8 @@ def load(path: Path | None = None) -> views.Bench | None:
     b = views.load(source)
     if b.names != views.RUN_NAMES or not is_nano(b.measured):
         raise views.ViewError(f"{source}: not a run of the pipeline that measured {models.NANO.repo}")
+    pinned = models.NANO.pins(views.ROOT).identity
+    if b.measured["model"] != pinned:
+        raise RenderError(f"{source} measured {b.measured['model']}, not the build nano-model.json pins ({pinned}):"
+                          " measure the pinned build (`run --model nano`) and render it with --model nano")
     return b

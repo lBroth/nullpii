@@ -9,6 +9,7 @@ import json
 import pytest
 
 from pipeline import build, models, nano, views
+from pipeline.prose import RenderError
 
 
 def _nano_dir(tmp_path) -> models.Pins:
@@ -98,3 +99,17 @@ def test_no_nano_run_reads_as_none_and_a_full_run_is_refused(tmp_path, monkeypat
     monkeypatch.setattr(views, "load", lambda source: views.Bench(None, views.RUN_NAMES, {"model": "lBroth/nullpii@a"}))
     with pytest.raises(views.ViewError, match="not a run of the pipeline that measured lBroth/nullpii-nano"):
         nano.load(tmp_path)
+
+
+def test_a_nano_run_of_another_build_is_refused(tmp_path, monkeypatch):
+    """After nano-model.json is pinned to a new build, the old build's run
+    no longer renders under nullpii-nano's name."""
+    monkeypatch.setattr(models, "NANO", dataclasses.replace(models.NANO, published=tmp_path))
+    (tmp_path / views.OUTPUTS_MARKER).write_text("{}")
+    old = f"{models.NANO.repo}@sha256:{'0' * 64}"
+    monkeypatch.setattr(views, "load", lambda source: views.Bench(None, views.RUN_NAMES, {"model": old}))
+    with pytest.raises(RenderError, match="not the build nano-model.json pins"):
+        nano.load()
+    pinned = models.NANO.pins(views.ROOT).identity
+    monkeypatch.setattr(views, "load", lambda source: views.Bench(None, views.RUN_NAMES, {"model": pinned}))
+    assert nano.load().measured["model"] == pinned

@@ -186,7 +186,7 @@ def check_set_names(names: object, where: str) -> None:
         raise PartError(f"{where}: {len(unknown)} set names that are not the benchmark's")
 
 
-MEASURED_FIELDS = ("nullpii", "model", "cpu")
+MEASURED_FIELDS = ("nullpii", "model", "commit", "cpu")
 
 
 def write_marker(part: Path, group: str, preset: str, shard: Shard, rows: dict[str, int],
@@ -311,13 +311,13 @@ class Assembled:
 
 
 def _measured(parts: list[Part]) -> dict:
-    builds = {(p.measured["nullpii"], p.measured["model"]) for p in parts}
+    builds = {(p.measured["nullpii"], p.measured["model"], p.measured["commit"]) for p in parts}
     if len(builds) > 1:
-        raise PartError(f"the parts measured {len(builds)} different builds (nullpii version and model)")
+        raise PartError(f"the parts measured {len(builds)} different builds (nullpii version, model and commit)")
     if not builds:
         return {}
-    (nullpii, model), = builds
-    return {"nullpii": nullpii, "model": model, "backend": settings.CAPTURE_BACKEND,
+    (nullpii, model, commit), = builds
+    return {"nullpii": nullpii, "model": model, "commit": commit, "backend": settings.CAPTURE_BACKEND,
             "cpus": sorted({p.measured["cpu"] for p in parts})}
 
 

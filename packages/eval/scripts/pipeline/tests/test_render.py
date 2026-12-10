@@ -3,6 +3,7 @@
 outputs, and `check` proves the docs say what the outputs hold; a claim
 the data stops supporting is reworded by the data or refused, never
 left as written."""
+import dataclasses
 import functools
 import hashlib
 import json
@@ -547,3 +548,28 @@ def test_the_cli_renders_a_nano_run_with_model_nano(tmp_path, monkeypatch):
     assert bench_pipeline.main(["render", "--run", str(run), "--model", "nano"]) == 0
     assert bench_pipeline.main(["render", "--run", str(run), "--model", "nano", "--check"]) == 0
     assert (published / views.OUTPUTS_MARKER).is_file()
+
+
+def test_after_a_re_pin_the_old_nano_run_renders_as_not_measured_and_nothing_fails(tmp_path, monkeypatch):
+    """The old build's run stays in published-bench/nano/ until the new
+    build's numbers PR: render and render --check go on working, and the
+    nano regions say this build was not measured, with no number under
+    nullpii-nano's name (the release still refuses: test_card)."""
+    old = {**ro.RUN_MEASURED, "model": f"{models.NANO.repo}@sha256:{'0' * 64}"}
+    stale = tmp_path / "pb-nano"
+    render.render(ro.write_run(tmp_path / "old-run", measured={**old, "model": models.NANO.pins(views.ROOT).identity}),
+                  stale, ro.docs_root(tmp_path), models.NANO)
+    marker = json.loads((stale / views.OUTPUTS_MARKER).read_text())
+    marker["measured"]["model"] = old["model"]
+    (stale / views.OUTPUTS_MARKER).write_text(json.dumps(marker))
+    monkeypatch.setattr(models, "NANO", dataclasses.replace(models.NANO, published=stale))
+    root = ro.docs_root(tmp_path / "fresh")
+    render.render(render.PUBLISHED_BENCH, tmp_path / "pb", root)
+    assert render.check(tmp_path / "pb", tmp_path / "pb", root) == []
+    for rel, names in docs.NANO_REGIONS.items():
+        for name in names:
+            body = render._body((root / rel).read_text(), name)
+            assert "nullpii-nano, nullpii" not in body and "lets" not in body, (rel, name)
+    assert nano.NOT_MEASURED in render._body((root / docs.README).read_text(), "nano")
+    with pytest.raises(RenderError, match="not the build nano-model.json pins"):
+        render.check(stale, stale, root, models.NANO)

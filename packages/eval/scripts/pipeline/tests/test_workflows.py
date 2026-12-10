@@ -5,6 +5,7 @@ and the docs among them redeploy the site; the workflows agree with the
 pipeline on the names the gate reads; every action is pinned."""
 import json
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -370,33 +371,89 @@ def test_both_workflows_build_nullpii_nano_with_one_shared_action():
     assert "needs.plan.outputs.model == 'nano'" in _jobs(BENCH)["nano-build"]
 
 
-def _tree(tmp_path, version, measured=None):
+PINNED = models.NANO.pins(views.ROOT).identity
+OLD_BUILD = f"{models.NANO.repo}@sha256:{'0' * 64}"
+MEASURED_AT, SKIPPED, CANCELLED = "a" * 40, "b" * 40, "c" * 40
+
+
+def _tree(tmp_path, version, nano=None, commit=MEASURED_AT):
+    """A tree at package.json `version` whose published-bench/ measured
+    `commit`, and whose published-bench/nano/ measured `nano` (nullpii
+    version, model), or holds no run."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
     (tmp_path / "package.json").write_text(json.dumps({"version": version}))
-    if measured is not None:
-        out = tmp_path / models.NANO.published.relative_to(views.ROOT)
-        out.mkdir(parents=True)
-        (out / views.OUTPUTS_MARKER).write_text(json.dumps({views.VERSION_KEY: measured}))
+    pins = tmp_path / models.NANO_PINS
+    pins.parent.mkdir(parents=True)
+    shutil.copy(views.ROOT / models.NANO_PINS, pins)
+    runs = [(settings.PUBLISHED, {"nullpii": version, "model": "lBroth/nullpii@" + "5" * 40, "commit": commit})]
+    if nano is not None:
+        runs.append((models.NANO.published, {"nullpii": nano[0], "model": nano[1], "commit": commit}))
+    for published, measured in runs:
+        out = tmp_path / published.relative_to(views.ROOT)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / views.OUTPUTS_MARKER).write_text(json.dumps({views.MEASURED_KEY: {**measured, "backend": "cpu"}}))
     return tmp_path
 
 
-@pytest.mark.parametrize("changed, version, measured, due", [
-    # A change of nano-model.json alone measures nullpii-nano alone.
-    ([models.NANO_PINS], "0.6.0", "0.6.0", {"full": False, "nano": True}),
-    # A minor bump measures both; a patch bump the full model only.
-    (["package.json"], "0.7.0", "0.6.3", {"full": True, "nano": True}),
-    (["package.json"], "0.6.4", "0.6.3", {"full": True, "nano": False}),
-    (["package.json"], "1.0.0", "0.6.3", {"full": True, "nano": True}),
-    # The full model's triggers are as they were.
-    (["src/engine.ts"], "0.6.0", "0.6.0", {"full": True, "nano": False}),
-    (["packages/eval/scripts/pipeline/tests/test_cli.py", "packages/eval/scripts/pipeline/card.py"], "0.6.0", "0.6.0",
-     {"full": False, "nano": False}),
-    # Never measured: due on any push the workflow runs on.
-    (["src/engine.ts"], "0.6.0", None, {"full": True, "nano": True}),
-    # Changed files unknown: the full model, as a push always did.
-    (None, "0.6.1", "0.6.0", {"full": True, "nano": False}),
+def _since(changes: dict[str, list[str]]):
+    """git, as `plan` asks it: the files changed since a commit, None for
+    one it cannot see."""
+    return lambda root, commit: changes.get(commit)
+
+
+@pytest.mark.parametrize("version, nano, due", [
+    # A re-pin of nano-model.json measures nullpii-nano.
+    ("0.6.0", ("0.6.0", OLD_BUILD), True),
+    # A minor or major bump measures it; a patch bump does not.
+    ("0.7.0", ("0.6.3", PINNED), True),
+    ("1.0.0", ("0.6.3", PINNED), True),
+    ("0.6.4", ("0.6.3", PINNED), False),
+    # Never measured: due.
+    ("0.6.0", None, True),
 ])
-def test_the_plan_measures_nano_on_updates_only(tmp_path, changed, version, measured, due):
-    assert plan.models_due(changed, _tree(tmp_path, version, measured)) == due
+def test_nano_is_due_on_updates_only(tmp_path, version, nano, due):
+    assert plan.models_due(_tree(tmp_path, version, nano), _since({MEASURED_AT: []}))["nano"] is due
+
+
+@pytest.mark.parametrize("changed, due", [
+    (["src/engine.ts"], True),
+    (["package.json"], True),
+    # The full model's filter is as it was: tests, the approval gate, the
+    # card and nano-model.json change none of its numbers.
+    (["packages/eval/scripts/pipeline/tests/test_cli.py", "packages/eval/scripts/pipeline/card.py"], False),
+    ([models.NANO_PINS], False),
+    ([], False),
+])
+def test_the_full_model_is_due_when_its_files_differ_from_the_measured_commit(tmp_path, changed, due):
+    root = _tree(tmp_path, "0.6.0", ("0.6.0", PINNED))
+    assert plan.models_due(root, _since({MEASURED_AT: changed}))["full"] is due
+
+
+def test_a_measured_commit_that_is_unknown_or_unseen_measures_the_full_model(tmp_path):
+    root = _tree(tmp_path, "0.6.0", ("0.6.0", PINNED))
+    assert plan.models_due(root, _since({}))["full"] is True
+    root = _tree(tmp_path / "older", "0.6.0", ("0.6.0", PINNED), commit="")
+    assert plan.models_due(root, _since({"": []}))["full"] is True
+
+
+def test_a_cancelled_waiting_run_loses_nothing(tmp_path):
+    """Push B (src/) waits behind a running A; push C (nano-model.json
+    alone) cancels B's waiting run. C's plan still measures B's change, as
+    published-bench/ has not measured it, and the re-pin."""
+    root = _tree(tmp_path, "0.6.0", ("0.6.0", OLD_BUILD))
+    since = _since({MEASURED_AT: ["src/engine.ts", models.NANO_PINS]})
+    assert plan.models_due(root, since) == {"full": True, "nano": True}
+    # Once a nano run of the re-pin is published, a later push whose
+    # waiting run was cancelled still sees it as measured.
+    root = _tree(tmp_path / "after", "0.6.0", ("0.6.0", PINNED))
+    assert plan.models_due(root, since) == {"full": True, "nano": False}
+
+
+def test_git_names_the_files_changed_since_a_commit_and_none_for_an_unknown_one():
+    head = subprocess.run(["git", "-C", str(views.ROOT), "rev-parse", "HEAD"], capture_output=True, text=True,
+                          check=True).stdout.strip()
+    assert plan.git_changed(views.ROOT, head) is not None
+    assert plan.git_changed(views.ROOT, "f" * 40) is None
 
 
 def test_the_push_filter_runs_on_the_nano_pins_and_the_full_filter_does_not():
@@ -408,9 +465,15 @@ def test_the_push_filter_runs_on_the_nano_pins_and_the_full_filter_does_not():
 def test_the_plan_job_dispatches_the_nano_run_and_hands_the_model_on():
     job = _jobs(BENCH)["plan"]
     assert "actions: write" in job and "secrets." not in job and "environment" not in job
-    assert 'python -I "$PIPELINE" plan "${changed[@]}"' in job
-    assert "gh workflow run bench.yml --ref main -f model=nano" in job
+    assert 'python -I "$PIPELINE" plan > "$RUNNER_TEMP/plan.txt"' in job
     assert 'echo "model=$INPUT_MODEL" >> "$GITHUB_OUTPUT"' in job
+    # The token that may start a run is in the dispatch step alone, never
+    # where pip and the pipeline run.
+    steps = job.split("      - ")
+    holding = [step for step in steps if "GH_TOKEN" in step]
+    assert len(holding) == 1 and "gh workflow run bench.yml --ref main -f model=nano" in holding[0]
+    assert "steps.plan.outputs.nano == 'true'" in holding[0] and "python" not in holding[0]
+    assert ".measured.commit" in job and "fetch --quiet --no-tags --depth=1 origin \"$measured\"" in job
     jobs = _jobs(BENCH)
     assert all("plan" in re.search(r"needs: (.+)", jobs[n]).group(1)
                for n in ("build", "nano-build", "reproduce", "capture", "parity", "score", "propose", "supersede"))

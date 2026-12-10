@@ -66,11 +66,11 @@ nullpii runs these files with its own tokenizer and decoder. Loading them with t
 These numbers are for nullpii as a whole running this model: the model plus the recognizers and filters. They come from the same benchmark as nullpii's, measured on CPU by the benchmark workflow on GitHub-hosted runners, on every minor release and every new build of the model, with the native ONNX Runtime for Node.js (`onnxruntime-node`). The Jira app runs the model on ONNX Runtime for the web (WebAssembly); METHOD records how often the two find the same spans on a sample. The method is in [METHOD.md](https://lbroth.github.io/nullpii/method).
 
 <!-- card-ab1:begin -->
-- nullpii-nano has not been measured by the benchmark pipeline yet.
+- This build of nullpii-nano has not been measured by the benchmark pipeline yet.
 <!-- card-ab1:end -->
 
 <!-- card-r3:begin -->
-- nullpii-nano has not been measured by the benchmark pipeline yet.
+- This build of nullpii-nano has not been measured by the benchmark pipeline yet.
 <!-- card-r3:end -->
 
 ## Data
@@ -89,7 +89,7 @@ WikiText-2 was used only to count vocabulary pieces. No text of it is in these f
 - The vocabulary keeps European scripts. Text in other scripts is split into single characters or unknown pieces, and is found less well than by nullpii's full model.
 - The quantised weights round every weight of the full model, so the two can disagree on some spans. The results above measure the difference on the benchmark.
 <!-- card-limits:begin -->
-- nullpii-nano has not been measured by the benchmark pipeline yet.
+- This build of nullpii-nano has not been measured by the benchmark pipeline yet.
 <!-- card-limits:end -->
 
 ## Files

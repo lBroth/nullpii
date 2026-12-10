@@ -6,9 +6,12 @@ machine.
 
 Every render reads it whatever outputs it renders, as it reads the
 latency, so the nano regions of the docs always say what it holds, and
-say that nothing was measured while it holds no run. A run of another
-build than the one nano-model.json pins now is refused: after a re-pin,
-the docs never go on showing the old build's numbers under its name."""
+say that this build was not measured while it holds no run of it. After
+a re-pin of nano-model.json, the run it holds is of another build: the
+regions say this build was not measured (never the old build's numbers
+under its name) until the new build's run is published, and the release
+refuses (`card.check`). A run of another build given by path, to render
+it, is refused."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -16,7 +19,7 @@ from pathlib import Path
 from pipeline import models, views
 from pipeline.prose import RenderError
 
-NOT_MEASURED = "nullpii-nano has not been measured by the benchmark pipeline yet."
+NOT_MEASURED = "This build of nullpii-nano has not been measured by the benchmark pipeline yet."
 
 
 def is_nano(measured: dict) -> bool:
@@ -25,10 +28,11 @@ def is_nano(measured: dict) -> bool:
 
 
 def load(path: Path | None = None) -> views.Bench | None:
-    """The run `published-bench/nano/` holds, None when it holds none, or
-    the run in `path` (a run's out, or a copy of `published-bench/nano/`).
-    Anything but a run of the pipeline that measured nullpii-nano is an
-    error."""
+    """The run `published-bench/nano/` holds, None when it holds none or
+    a run of another build than the pinned one; or the run in `path` (a
+    run's out, or a copy of `published-bench/nano/`), which must be of the
+    pinned build. Anything but a run of the pipeline that measured
+    nullpii-nano is an error."""
     source = path or models.NANO.published
     if path is None and not (source / views.OUTPUTS_MARKER).is_file():
         return None
@@ -37,6 +41,8 @@ def load(path: Path | None = None) -> views.Bench | None:
         raise views.ViewError(f"{source}: not a run of the pipeline that measured {models.NANO.repo}")
     pinned = models.NANO.pins(views.ROOT).identity
     if b.measured["model"] != pinned:
+        if path is None:
+            return None
         raise RenderError(f"{source} measured {b.measured['model']}, not the build nano-model.json pins ({pinned}):"
                           " measure the pinned build (`run --model nano`) and render it with --model nano")
     return b

@@ -2,8 +2,10 @@
 """What a capture measured: the nullpii version of the tree the pipeline
 runs in (the tree `--dist` must be built from), the model it measured
 (`models.py`: the one the tree pins for FULL, a checked model directory
-for NANO), and the CPU it ran on (ONNX Runtime's CPU kernels can differ
-by instruction set). Recorded in each part, put together by `score` in
+for NANO), the commit of that tree (what `plan` diffs against to know
+whether a push changed anything the numbers depend on), and the CPU it
+ran on (ONNX Runtime's CPU kernels can differ by instruction set).
+Recorded in each part, put together by `score` in
 MEASURED.json, and kept by `render` in published-bench's OUTPUTS.json."""
 from __future__ import annotations
 
@@ -17,6 +19,7 @@ from pipeline import models
 PACKAGE_JSON = "package.json"
 CPUINFO = Path("/proc/cpuinfo")
 UNKNOWN_CPU = "unknown CPU"
+SHA1_HEX = 40
 
 
 def nullpii_version(root: Path) -> str:
@@ -47,4 +50,14 @@ def measured(root: Path, model: models.Model = models.FULL, model_dir: Path | No
                                 + ("from --model-dir" if model_dir is None else "as the library fetches it, no --model-dir"))
     if model_dir is not None:
         models.check_dir(model_dir, pins)
-    return {"nullpii": nullpii_version(root), "model": pins.identity, "cpu": cpu_model()}
+    return {"nullpii": nullpii_version(root), "model": pins.identity, "commit": commit(root), "cpu": cpu_model()}
+
+
+def commit(root: Path) -> str:
+    """The commit the tree at `root` is checked out at."""
+    done = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True, check=False)
+    sha = done.stdout.strip()
+    if done.returncode != 0 or len(sha) != SHA1_HEX:
+        raise models.ModelError(f"{root}: not a git checkout, so the commit measured is unknown ({done.stderr.strip()})")
+    return sha

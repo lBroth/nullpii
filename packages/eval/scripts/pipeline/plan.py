@@ -1,20 +1,29 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Which models a push to main re-measures (`bench_pipeline.py plan`,
-bench.yml's `plan` job).
+"""Which models a run of bench.yml on a push re-measures
+(`bench_pipeline.py plan`, bench.yml's `plan` job).
 
-bench.yml runs on a push that changes any path of its `push` filter. The
-full model is re-measured when a changed file matches that filter without
-`nano-model.json`, exactly as before nullpii-nano had a run of its own.
-nullpii-nano is re-measured on updates, never on patches: when
-nano-model.json changes, or when package.json's major.minor is not the one
-published-bench/nano/ last measured (or it holds no run yet)."""
+The decision is from the state of main, never from what one push changed,
+so a push whose run was cancelled while it waited (GitHub keeps only the
+latest waiting run) loses nothing: the next run sees the same state.
+
+- The full model is due when a file on bench.yml's push filter (without
+  nano-model.json, so the filter is the one it always had) differs between
+  HEAD and the commit published-bench/ last measured, or when that commit
+  is unknown (a run that did not record it, a history the runner cannot
+  see).
+- nullpii-nano is due on updates only, never on a patch: when the build
+  nano-model.json pins is not the one published-bench/nano/ measured, when
+  package.json's major.minor is not the one it measured, or when it holds
+  no run yet."""
 from __future__ import annotations
 
 import json
 import re
+import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
-from pipeline import build, models, views
+from pipeline import build, models, settings, views
 
 BENCH = views.ROOT / ".github" / "workflows" / "bench.yml"
 FULL, NANO = models.FULL.key, models.NANO.key
@@ -74,22 +83,43 @@ def minor(version: str) -> tuple[int, int]:
     return int(major), int(minor_)
 
 
-def nano_measured_version(root: Path = views.ROOT) -> str | None:
-    """The nullpii version published-bench/nano/ measured, None if it
-    holds no run."""
-    marker = root / models.NANO.published.relative_to(views.ROOT) / views.OUTPUTS_MARKER
+def _published_measured(root: Path, published: Path) -> dict | None:
+    """What the outputs laid out in `published` (in the tree at `root`)
+    measured, None when it holds none."""
+    marker = root / published.relative_to(views.ROOT) / views.OUTPUTS_MARKER
     if not marker.is_file():
         return None
-    return json.loads(marker.read_text(encoding="utf-8"))[views.VERSION_KEY]
+    return json.loads(marker.read_text(encoding="utf-8")).get(views.MEASURED_KEY) or {}
 
 
-def models_due(changed: list[str] | None, root: Path = views.ROOT) -> dict[str, bool]:
-    """Whether a push re-measures each model. `changed` is the push's
-    changed files; None when they are unknown (a new branch, a history the
-    runner cannot see), which re-measures the full model."""
-    full = changed is None or any(triggers(full_paths(), p) for p in changed)
-    published = nano_measured_version(root)
-    current = build.nullpii_version(root)
-    nano = (changed is not None and models.NANO_PINS in changed) or published is None \
-        or minor(published) != minor(current)
-    return {FULL: full, NANO: nano}
+def git_changed(root: Path, commit: str) -> list[str] | None:
+    """The files that differ between `commit` and HEAD, None when git
+    cannot tell (the commit is not in this history)."""
+    done = subprocess.run(["git", "-C", str(root), "diff", "--name-only", commit, "HEAD"], stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, text=True, check=False)
+    if done.returncode != 0:
+        return None
+    return [line for line in done.stdout.splitlines() if line]
+
+
+def full_due(root: Path, changed_since: Callable[[Path, str], list[str] | None] = git_changed) -> bool:
+    measured = _published_measured(root, settings.PUBLISHED)
+    commit = (measured or {}).get("commit")
+    if not commit:
+        return True
+    changed = changed_since(root, commit)
+    return changed is None or any(triggers(full_paths(), p) for p in changed)
+
+
+def nano_due(root: Path) -> bool:
+    measured = _published_measured(root, models.NANO.published)
+    if measured is None or not measured.get("nullpii"):
+        return True
+    return (measured.get("model") != models.NANO.pins(root).identity
+            or minor(measured["nullpii"]) != minor(build.nullpii_version(root)))
+
+
+def models_due(root: Path = views.ROOT,
+               changed_since: Callable[[Path, str], list[str] | None] = git_changed) -> dict[str, bool]:
+    """Whether a run on a push re-measures each model."""
+    return {FULL: full_due(root, changed_since), NANO: nano_due(root)}

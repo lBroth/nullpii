@@ -634,12 +634,10 @@ def cmd_measured_differs(args: argparse.Namespace) -> int:
 
 
 def cmd_plan(args: argparse.Namespace) -> None:
-    """Which models a push re-measures, as `key=true|false` lines for
+    """Which models a run on a push re-measures, from the state of the
+    tree and published-bench, as `key=true|false` lines for
     $GITHUB_OUTPUT (`plan.py`)."""
-    changed = None
-    if args.changed is not None:
-        changed = [line.strip() for line in args.changed.read_text(encoding="utf-8").splitlines() if line.strip()]
-    for key, due in plan.models_due(changed).items():
+    for key, due in plan.models_due().items():
         print(f"{key}={'true' if due else 'false'}")
 
 
@@ -787,9 +785,7 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--run", type=_path, required=True, help="a run's out (its MEASURED.json)")
     s.add_argument("--model", choices=tuple(models.MODELS), default=models.FULL.key,
                    help="nano: against published-bench/nano/")
-    s = sub.add_parser("plan")
-    s.add_argument("--changed", type=_path,
-                   help="the push's changed files, one per line; without it, unknown (the full model is re-measured)")
+    sub.add_parser("plan")
     s = sub.add_parser("model-card")
     s.add_argument("--tag", required=True, help="the release tag, vX.Y.Z")
     s.add_argument("--model", choices=tuple(models.MODELS), default=models.FULL.key)

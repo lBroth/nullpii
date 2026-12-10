@@ -115,7 +115,7 @@ No benchmark set nullpii reports on was used for training, and neither were data
 ## A smaller copy
 
 <!-- card-nano:begin -->
-[`lBroth/nullpii-nano`](https://huggingface.co/lBroth/nullpii-nano) is a copy of this model with 4-bit weights and a 43,000-piece vocabulary, 83 MB, for hosts where this model is too large. nullpii-nano has not been measured by the benchmark pipeline yet.
+[`lBroth/nullpii-nano`](https://huggingface.co/lBroth/nullpii-nano) is a copy of this model with 4-bit weights and a 43,000-piece vocabulary, 83 MB, for hosts where this model is too large. This build of nullpii-nano has not been measured by the benchmark pipeline yet.
 <!-- card-nano:end -->
 
 ## Licence and attribution

@@ -95,8 +95,15 @@ def check(data: dict, identity: str) -> dict:
 
 
 def load(root: Path, path: Path | None = None) -> dict | None:
-    """The published parity check, None when none was run."""
+    """The published parity check, None when none was run on the pinned
+    build (after a re-pin, the record is of another build: the docs say it
+    was not run on this one). A record given by path must be of the pinned
+    build."""
     source = path or PARITY
     if not source.is_file():
         return None
-    return check(json.loads(source.read_text(encoding="utf-8")), models.NANO.pins(root).identity)
+    data = json.loads(source.read_text(encoding="utf-8"))
+    identity = models.NANO.pins(root).identity
+    if path is None and data.get("model") != identity:
+        return None
+    return check(data, identity)

@@ -242,6 +242,15 @@ def test_a_parity_record_of_another_build_is_refused(tmp_path):
         parity.load(views.ROOT, tmp_path / "p.json")
 
 
+def test_after_a_re_pin_the_published_parity_record_reads_as_not_run(tmp_path, monkeypatch):
+    (tmp_path / "p.json").write_text(json.dumps({"model": "lBroth/nullpii-nano@sha256:old", "nullpii": "0.6.0",
+                                                 "cpu": "c", "preset": "default", "limit": 1, "sets": {}}))
+    monkeypatch.setattr(parity, "PARITY", tmp_path / "p.json")
+    assert parity.load(views.ROOT) is None
+    text = docs.method_parity(views.load(views.ROOT / "packages" / "eval" / "published-bench"))
+    assert "has not been run on this build" in text
+
+
 def test_method_renders_the_parity_record(tmp_path, monkeypatch):
     identity = models.NANO.pins(views.ROOT).identity
     counts = {"texts": 20, "identical": 19, "spans_native": 30, "spans_wasm": 31, "only_native": 0, "only_wasm": 1}
@@ -254,14 +263,10 @@ def test_method_renders_the_parity_record(tmp_path, monkeypatch):
 
 # nullpii-nano in bench.yml --------------------------------------------------------------
 
-def test_plan_prints_a_line_per_model_for_github_output(tmp_path, capsys, monkeypatch):
-    (tmp_path / "changed.txt").write_text(f"{models.NANO_PINS}\n")
-    monkeypatch.setattr("pipeline.plan.models_due", lambda changed, root=views.ROOT: {
-        "full": changed is None, "nano": changed == [models.NANO_PINS]})
-    bench_pipeline.main(["plan", "--changed", str(tmp_path / "changed.txt")])
-    assert capsys.readouterr().out == "full=false\nnano=true\n"
+def test_plan_prints_a_line_per_model_for_github_output(capsys, monkeypatch):
+    monkeypatch.setattr("pipeline.plan.models_due", lambda: {"full": False, "nano": True})
     bench_pipeline.main(["plan"])
-    assert capsys.readouterr().out == "full=true\nnano=false\n"
+    assert capsys.readouterr().out == "full=false\nnano=true\n"
 
 
 def test_with_no_nano_run_published_everything_is_new(tmp_path, monkeypatch):

@@ -69,7 +69,8 @@ def test_a_nano_measurement_records_the_nano_identity_of_a_checked_directory(tmp
     nano_model = models.Model(**{**models.NANO.__dict__, "read_pins": lambda root: pins})
     monkeypatch.setattr(build, "cpu_model", lambda: "a CPU")
     measured = build.measured(views.ROOT, nano_model, tmp_path)
-    assert measured == {"nullpii": build.nullpii_version(views.ROOT), "model": pins.identity, "cpu": "a CPU"}
+    assert measured == {"nullpii": build.nullpii_version(views.ROOT), "model": pins.identity,
+                        "commit": build.commit(views.ROOT), "cpu": "a CPU"}
     (tmp_path / "model.onnx").write_bytes(b"other weights")
     with pytest.raises(models.ModelError, match="missing or differing: model.onnx"):
         build.measured(views.ROOT, nano_model, tmp_path)
@@ -102,15 +103,18 @@ def test_no_nano_run_reads_as_none_and_a_full_run_is_refused(tmp_path, monkeypat
         nano.load(tmp_path)
 
 
-def test_a_nano_run_of_another_build_is_refused(tmp_path, monkeypatch):
+def test_a_published_nano_run_of_another_build_reads_as_not_measured(tmp_path, monkeypatch):
     """After nano-model.json is pinned to a new build, the old build's run
-    no longer renders under nullpii-nano's name."""
+    no longer renders under nullpii-nano's name, and nothing fails: the
+    regions say this build was not measured. Given by path, to render it,
+    it is refused."""
     monkeypatch.setattr(models, "NANO", dataclasses.replace(models.NANO, published=tmp_path))
     (tmp_path / views.OUTPUTS_MARKER).write_text("{}")
     old = f"{models.NANO.repo}@sha256:{'0' * 64}"
     monkeypatch.setattr(views, "load", lambda source: views.Bench(None, views.RUN_NAMES, {"model": old}))
+    assert nano.load() is None
     with pytest.raises(RenderError, match="not the build nano-model.json pins"):
-        nano.load()
+        nano.load(tmp_path)
     pinned = models.NANO.pins(views.ROOT).identity
     monkeypatch.setattr(views, "load", lambda source: views.Bench(None, views.RUN_NAMES, {"model": pinned}))
     assert nano.load().measured["model"] == pinned

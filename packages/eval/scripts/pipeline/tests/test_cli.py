@@ -469,7 +469,7 @@ def test_score_records_what_the_parts_measured(tmp_path, children, monkeypatch):
     bench_pipeline.main(["score", "--frozen", str(tmp_path / "frozen"), "--work", str(tmp_path / "w")])
     measured = json.loads((tmp_path / "w" / "out" / "MEASURED.json").read_text())
     assert measured == {"nullpii": build.nullpii_version(views_root()), "model": models.FULL.pins(views_root()).identity,
-                        "backend": "cpu", "cpus": ["a CPU"]}
+                        "commit": build.commit(views_root()), "backend": "cpu", "cpus": ["a CPU"]}
     marker = json.loads((_part(tmp_path, "r3-default-1-of-1") / "PART.json").read_text())
     assert marker["measured"]["cpu"] == "a CPU"
 

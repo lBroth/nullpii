@@ -44,11 +44,14 @@ name: bench
 # packages/eval/published-bench/nano/, on a `bench/nano-run-<id>` branch.
 # A nano run also checks the Forge runtime (onnxruntime-web) against the
 # native one on a sample (`parity`) and commits its counts in the same PR.
-# The `plan` job decides: a push re-measures the full model as before, and
-# dispatches a nano run only on updates (nano-model.json changed, or
-# package.json's major.minor is not the one published-bench/nano/
-# measured), never on a patch. `bench_pipeline.py run --model nano` on a
-# local machine is the fallback.
+# The `plan` job decides from the state of main, never from one push's
+# diff, so a waiting run that a newer push cancels loses nothing: the full
+# model is re-measured when a file on its filter differs from the commit
+# published-bench/ last measured, and a nano run is dispatched only on
+# updates (the build nano-model.json pins, or package.json's major.minor,
+# is not the one published-bench/nano/ measured, or it holds no run),
+# never on a patch. `bench_pipeline.py run --model nano` on a local
+# machine is the fallback.
 
 on:
   push:
@@ -109,11 +112,13 @@ env:
 jobs:
   plan:
     # Which model this run measures: a dispatch's `model`; on a push, the
-    # full model when a changed file is on its filter (the push paths
-    # without nano-model.json, `plan.py`), else none. nullpii-nano is
-    # measured in a run of its own, which this job dispatches on updates
-    # only: nano-model.json changed, or package.json's major.minor is not
-    # the one published-bench/nano/ measured (a patch bump never is).
+    # full model when a file on its filter (the push paths without
+    # nano-model.json) differs between main and the commit published-bench/
+    # last measured, else none (`plan.py`). nullpii-nano is measured in a
+    # run of its own, which this job dispatches on updates only: the build
+    # nano-model.json pins, or package.json's major.minor, is not the one
+    # published-bench/nano/ measured, or it holds no run (a patch bump
+    # never is one).
     name: which model to measure
     # The frozen inputs' token exists in this repository only, and a run
     # measures main.
@@ -133,35 +138,38 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install --require-hashes -r "$PIPELINE_REQUIREMENTS"
-      - name: Decide, and dispatch nullpii-nano's run when it is due
+      - name: Decide
         id: plan
         env:
           EVENT: ${{ github.event_name }}
           INPUT_MODEL: ${{ inputs.model }}
-          BEFORE: ${{ github.event.before }}
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
           if [ "$EVENT" = workflow_dispatch ]; then
             echo "model=$INPUT_MODEL" >> "$GITHUB_OUTPUT"
+            echo "nano=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # The push's changed files; unknown (a new branch, a history the
-          # runner cannot fetch) re-measures the full model.
-          changed=()
-          if [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]] && [[ ! "$BEFORE" =~ ^0+$ ]] \
-            && git fetch --quiet --no-tags --depth=1 origin "$BEFORE"; then
-            git diff --name-only "$BEFORE" "$GITHUB_SHA" > "$RUNNER_TEMP/changed.txt"
-            changed=(--changed "$RUNNER_TEMP/changed.txt")
+          # The commit published-bench/ last measured, for `plan` to diff
+          # against; one it cannot fetch (or none recorded) re-measures the
+          # full model.
+          measured=$(jq -r '.measured.commit // empty' packages/eval/published-bench/OUTPUTS.json)
+          if [[ "$measured" =~ ^[0-9a-f]{40}$ ]]; then
+            git fetch --quiet --no-tags --depth=1 origin "$measured" || true
           fi
-          python -I "$PIPELINE" plan "${changed[@]}" > "$RUNNER_TEMP/plan.txt"
+          python -I "$PIPELINE" plan > "$RUNNER_TEMP/plan.txt"
           cat "$RUNNER_TEMP/plan.txt"
-          if grep -qx 'nano=true' "$RUNNER_TEMP/plan.txt"; then
-            gh workflow run bench.yml --ref main -f model=nano
-            echo "nullpii-nano is due: its run is dispatched" | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
           if grep -qx 'full=true' "$RUNNER_TEMP/plan.txt"; then model=full; else model=none; fi
           echo "model=$model" >> "$GITHUB_OUTPUT"
+          grep '^nano=' "$RUNNER_TEMP/plan.txt" >> "$GITHUB_OUTPUT"
+      # The token that may start a run is given to this step alone.
+      - name: Dispatch nullpii-nano's run
+        if: ${{ steps.plan.outputs.nano == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh workflow run bench.yml --ref main -f model=nano
+          echo "nullpii-nano is due: its run is dispatched" | tee -a "$GITHUB_STEP_SUMMARY"
 
   build:
     name: build nullpii and fetch its model

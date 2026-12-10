@@ -19,6 +19,7 @@ import {
   listProjects,
   readIssue,
   readIssueRefIfAny,
+  statusOf,
   userHasPermission,
   writeFindings,
 } from './jira.js';
@@ -128,9 +129,6 @@ async function mirrorFindings(issueKey: string, state: Parameters<typeof writeFi
 
 /** The failure hash when the issue's text was never read. */
 const BEFORE_TEXT = '';
-
-/** ` (status)` for a Jira error, else empty: for log lines, which never carry issue text. */
-const statusOf = (err: unknown) => (err instanceof JiraError ? ` (${err.status})` : '');
 
 async function giveUp(
   issueKey: string,
@@ -385,7 +383,7 @@ async function run(body: QueueBody, retries: number): Promise<void> {
 
 /** Gives up a job that failed outside a counted scan, after {@link MAX_ATTEMPTS} runs. */
 async function giveUpJob(body: QueueBody, err: unknown, attempts: number): Promise<void> {
-  const status = err instanceof JiraError ? ` (${err.status})` : '';
+  const status = statusOf(err);
   if ('issueKey' in body && body.issueId !== undefined) {
     const reason = err instanceof JiraError ? `jira-${err.status}` : 'error';
     await giveUp(body.issueKey, body.issueId, reason, BEFORE_TEXT, attempts);

@@ -27,6 +27,7 @@ import {
   readIssue,
   readIssueIfAny,
   readIssueRefIfAny,
+  statusOf,
 } from './jira.js';
 import { type OriginalsRecord, readOriginals, withRecord } from './originals.js';
 import { readSettings, sameKinds, scansProject } from './settings.js';
@@ -205,21 +206,25 @@ async function writeOnce(
   // a move during the scan, or an admin's save, is never followed by an edit.
   const [settings, ref] = await Promise.all([readSettings(), readIssueRefIfAny(issueKey)]);
   if (ref === null) throw new JiraError(`GET issue ${issueKey}`, NOT_FOUND);
-  const stop =
+  const notScanned =
     ref.projectId !== issue.projectId
       ? 'the issue moved during the scan'
       : !scansProject(settings, ref.projectId)
         ? 'the settings no longer scan it'
-        : !sameKinds(settings.kinds, kinds)
-          ? KINDS_CHANGED
-          : !sameContent(await readIssue(issueKey), issue)
-            ? 'the issue changed during the scan'
-            : null;
-  if (stop !== null) {
+        : null;
+  if (notScanned !== null) {
     await saveOriginals(issue.id, previous);
-    if (stop === KINDS_CHANGED) return KINDS_CHANGED;
-    console.info(`not redacted ${issueKey}: ${stop}`);
-    return stop === 'the issue changed during the scan' ? { status: 0, issue: null } : NOT_SCANNED;
+    console.info(`not redacted ${issueKey}: ${notScanned}`);
+    return NOT_SCANNED;
+  }
+  if (!sameKinds(settings.kinds, kinds)) {
+    await saveOriginals(issue.id, previous);
+    return KINDS_CHANGED;
+  }
+  if (!sameContent(await readIssue(issueKey), issue)) {
+    await saveOriginals(issue.id, previous);
+    console.info(`not redacted ${issueKey}: the issue changed during the scan`);
+    return { status: 0, issue: null };
   }
   const result = await writeRedaction(issueKey, plan.edit, text);
   if (result.issue !== null && !unchanged(result.issue, plan.edit, text)) return result;
@@ -253,8 +258,7 @@ async function settleAfterError(
     }
   } catch (err) {
     // Logged only: the caller rethrows the original error.
-    const status = err instanceof JiraError ? ` (${err.status})` : '';
-    console.info(`could not settle the originals of ${issueKey} after an error${status}`);
+    console.info(`could not settle the originals of ${issueKey} after an error${statusOf(err)}`);
   }
 }
 

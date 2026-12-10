@@ -23,6 +23,9 @@ export class JiraError extends Error {
   }
 }
 
+/** ` (status)` for a Jira error, else empty: for log lines, which never carry issue text. */
+export const statusOf = (err: unknown) => (err instanceof JiraError ? ` (${err.status})` : '');
+
 /** `Retry-After` in seconds, when given as a number. */
 function retryAfter(res: { readonly headers?: { get(name: string): string | null } }) {
   const value = Number(res.headers?.get('Retry-After') ?? Number.NaN);

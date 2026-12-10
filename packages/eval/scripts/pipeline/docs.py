@@ -16,7 +16,7 @@ from pipeline import blocks_ab1 as ab1
 from pipeline import blocks_latency as lat
 from pipeline import blocks_r3 as r3
 from pipeline import compare, latency, models, nano, parity, views
-from pipeline.prose import f3, pct
+from pipeline.prose import f3, number, pct
 
 Block = Callable[[views.Bench], str]
 
@@ -334,7 +334,7 @@ def nano_build() -> str:
     """What nullpii-nano is, from nano-model.json: never written by hand."""
     nb = models.nano_build(views.ROOT)
     return (f"{NANO_LINK} keeps {nb.vocabulary:,} vocabulary pieces and quantises the weights to {nb.bits} bits:"
-            f" its four files are {nb.megabytes} MB.")
+            f" its {number(nb.files)} files are {nb.megabytes} MB.")
 
 
 def nano_table(b: views.Bench) -> str:
@@ -407,7 +407,7 @@ def card_changed(b: views.Bench) -> str:
     nb = models.nano_build(views.ROOT)
     return (f"- **What changed:** the vocabulary is cut to {nb.vocabulary:,} pieces ({nb.corpus_top:,} of them chosen as the"
             f" most frequent in the corpus below), and the weights are quantised to {nb.bits} bits (ONNX Runtime's"
-            f" `MatMulNBits`, blocks of {nb.block}). The four files are {nb.megabytes} MB.")
+            f" `MatMulNBits`, blocks of {nb.block}). Its {number(nb.files)} files are {nb.megabytes} MB.")
 
 
 def nano_card(block: Block) -> Block:

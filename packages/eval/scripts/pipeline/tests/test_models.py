@@ -5,6 +5,7 @@ files, and each counts for the releases its rule says."""
 import dataclasses
 import hashlib
 import json
+import re
 
 import pytest
 
@@ -120,14 +121,22 @@ def test_the_nano_build_figures_come_from_nano_model_json():
     nb = models.nano_build(views.ROOT)
     assert (nb.vocabulary, nb.corpus_top, nb.bits, nb.block) == tuple(
         data["build"][k] for k in ("vocabulary", "corpus_top", "bits", "block"))
-    assert nb.bytes == sum(pin["bytes"] for pin in data["files"].values())
+    assert nb.bytes == sum(pin["bytes"] for pin in data["files"].values()) and nb.files == len(data["files"])
     assert nb.megabytes == round(nb.bytes / 1_000_000)
 
 
 def test_the_docs_render_the_nano_build_figures(monkeypatch):
     from pipeline import docs
-    monkeypatch.setattr(models, "nano_build", lambda root: models.NanoBuild(12_345, 678, 3, 32, 9_500_000))
+    monkeypatch.setattr(models, "nano_build", lambda root: models.NanoBuild(12_345, 678, 3, 32, 9_500_000, 3))
     b = views.load(views.ROOT / "packages" / "eval" / "published-bench")
     assert "12,345 pieces (678 of them" in docs.card_changed(b) and "blocks of 32" in docs.card_changed(b)
     assert "3-bit weights and a 12,345-piece vocabulary, 10 MB" in docs.card_nano(b)
-    assert "keeps 12,345 vocabulary pieces and quantises the weights to 3 bits: its four files are 10 MB" in docs.nano_table(b)
+    assert "keeps 12,345 vocabulary pieces and quantises the weights to 3 bits: its three files are 10 MB" in docs.nano_table(b)
+
+
+def test_the_nano_cards_bit_tag_is_the_pinned_build():
+    """Hugging Face reads the tags from the front matter, which no region
+    can render: this test keeps the tag on nano-model.json's bits."""
+    front = (views.ROOT / models.NANO.card).read_text().split("\n---\n", 1)[0]
+    tags = re.findall(r"^  - (\d+)-bit$", front, flags=re.MULTILINE)
+    assert tags == [str(models.nano_build(views.ROOT).bits)]

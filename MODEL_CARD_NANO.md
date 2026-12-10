@@ -33,7 +33,7 @@ A smaller copy of the [nullpii detection model](https://huggingface.co/lBroth/nu
 
 - **Base model:** [`lBroth/nullpii`](https://huggingface.co/lBroth/nullpii) at revision `5dd3c7991483c3b1bccb68beba53890d24cbd2d3`, the nullpii 0.5 weights. Nothing was trained again.
 <!-- card-changed:begin -->
-- **What changed:** the vocabulary is cut to 43,000 pieces (16,000 of them chosen as the most frequent in the corpus below), and the weights are quantised to 4 bits (ONNX Runtime's `MatMulNBits`, blocks of 64). The four files are 83 MB.
+- **What changed:** the vocabulary is cut to 43,000 pieces (16,000 of them chosen as the most frequent in the corpus below), and the weights are quantised to 4 bits (ONNX Runtime's `MatMulNBits`, blocks of 64). Its four files are 83 MB.
 <!-- card-changed:end -->
 - **Format:** ONNX (`model.onnx`). It needs ONNX Runtime's `MatMulNBits` operator from the `com.microsoft` domain, in ONNX Runtime for Node.js and for the web.
 - **Licence:** Apache-2.0. The data it comes from is listed below.
@@ -46,7 +46,7 @@ Every input and every file it builds is pinned by SHA-256 in [`nano-model.json`]
 
 ## How to use it
 
-Download the four files below into one directory, and give it to nullpii:
+Download the files below into one directory, and give it to nullpii:
 
 ```bash
 npm install nullpii onnxruntime-node
@@ -87,7 +87,7 @@ WikiText-2 was used only to count vocabulary pieces. No text of it is in these f
 ## Limits
 
 - The vocabulary keeps European scripts. Text in other scripts is split into single characters or unknown pieces, and is found less well than by nullpii's full model.
-- The 4-bit weights round every weight of the full model, so the two can disagree on some spans. The results above measure the difference on the benchmark.
+- The quantised weights round every weight of the full model, so the two can disagree on some spans. The results above measure the difference on the benchmark.
 <!-- card-limits:begin -->
 - nullpii-nano has not been measured by the benchmark pipeline yet.
 <!-- card-limits:end -->

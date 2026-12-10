@@ -90,6 +90,7 @@ class NanoBuild:
     bits: int
     block: int
     bytes: int
+    files: int
 
     @property
     def megabytes(self) -> int:
@@ -100,7 +101,7 @@ def nano_build(root: Path) -> NanoBuild:
     data = json.loads((root / NANO_PINS).read_text(encoding="utf-8"))
     b = data["build"]
     return NanoBuild(b["vocabulary"], b["corpus_top"], b["bits"], b["block"],
-                     sum(pin["bytes"] for pin in data["files"].values()))
+                     sum(pin["bytes"] for pin in data["files"].values()), len(data["files"]))
 
 
 @dataclass(frozen=True)

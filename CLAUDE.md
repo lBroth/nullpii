@@ -53,7 +53,8 @@ METHOD, SECURITY and the CHANGELOG rather than copy them.
 - `debug` package, not `console.log`.
 - Defaults in `src/defaults.ts`. Env reads go through `readEnvVar(NAME)` in `src/config.ts` only — declare the env-var name as an exported `const` in `src/config.ts`, never inline `process.env.X` at call sites. One-line per-var wrappers are unnecessary duplication; pass the const to `readEnvVar` instead.
 - Conventional Commits. Named exports only in `index.ts`. JSDoc on public functions. SPDX header in source files.
-- Deps: MIT/Apache-2.0/BSD/ISC/CC0 only. One exception, for the eval kit's pipeline lock only (`packages/eval/requirements-pipeline*.txt`, run in CI, never shipped in a package): what huggingface-hub needs to fetch the frozen inputs, `certifi` (MPL-2.0), `tqdm` (MPL-2.0 AND MIT) and `typing-extensions` (PSF-2.0), allowed by name in `security.yml`'s dependency review.
+- Deps: MIT/Apache-2.0/BSD/ISC/CC0 only. Two exceptions, never shipped in a package, allowed by name in `security.yml`'s dependency review: the eval kit's pipeline lock (`packages/eval/requirements-pipeline*.txt`, run in CI) gets `certifi` (MPL-2.0), `tqdm` (MPL-2.0 AND MIT) and `typing-extensions` (PSF-2.0) through huggingface-hub, which fetches the frozen inputs; the Jira app's model-build lock (`packages/atlassian-forge/requirements-shrink.txt`) gets `tqdm` and `typing-extensions` through huggingface-hub (via tokenizers) and onnx.
+- The Jira app (`packages/atlassian-forge`) also uses Atlassian's `@forge/*` packages, under Atlassian's own licence: the platform requires them and they run only on Atlassian.
 
 ## Security
 

@@ -48,6 +48,12 @@ If you redistribute the weights:
 
 Most of the training text is synthetic. Three sources are real text: the package source excerpts above; TAB, published judgments of the European Court of Human Rights, which name the people involved as the Court published them; and C4, web text. All three are public and used under their published licences.
 
+## The Jira app's small model
+
+The Jira app bundles a smaller copy of the nullpii 0.5 weights, to fit Forge's 100 MB limit: 43,000 vocabulary pieces instead of 250,000, and weights quantised to 4 bits. No training: the script [`shrink_model.py`](https://github.com/lBroth/nullpii/blob/main/packages/atlassian-forge/scripts/shrink_model.py) only drops pieces and rounds weights.
+
+To pick 16,000 of the pieces, it counts how often each one appears in two texts: the Nemotron-PII train split (the model's own training data, not the test split nullpii is measured on) and WikiText-2 (English Wikipedia, CC BY-SA 3.0). No benchmark set is used. PIIMB's nemotron-pii task overlaps this data and is already reported as nullpii's training family (see `packages/eval/METHOD.md`).
+
 ## Status
 
 This document describes the weights published with nullpii 0.5 (`model.onnx` SHA-256 `58b6d795…4253313a`, `model_fp16.onnx` `900b2b02…c1ae2065`). The weights published before them (v0.3.0) came from the same kinds of sources, with fewer generated categories, and are withdrawn.

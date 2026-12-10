@@ -1,0 +1,6 @@
+# For scripts/shrink_model.py. Lock: uv pip compile --universal --python-version 3.12 --generate-hashes requirements-shrink.in -o requirements-shrink.txt
+numpy==2.5.5
+onnx==1.23.2
+onnxruntime==1.32.0
+pyarrow==26.0.1
+tokenizers==0.23.3

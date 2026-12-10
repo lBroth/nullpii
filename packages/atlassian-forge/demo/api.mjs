@@ -45,15 +45,35 @@ export async function issuesNamed(call, projectKey, summary) {
   return (found.issues ?? []).filter((i) => i.fields.summary === summary).map((i) => i.key);
 }
 
-/** Adds or removes the signed-in user in the project's Administrators role. */
-export async function setProjectAdmin(call, projectKey, on) {
+/** The signed-in user and the path of `projectKey`'s Administrators role. */
+async function adminRole(call, projectKey) {
   const me = await call('GET', '/rest/api/3/myself');
   const roles = await call('GET', `/rest/api/3/project/${projectKey}/role`);
   const id = roles.Administrators?.split('/').pop();
   if (!id) throw new Error(`${projectKey} has no Administrators role`);
-  const path = `/rest/api/3/project/${projectKey}/role/${id}`;
+  return { accountId: me.accountId, path: `/rest/api/3/project/${projectKey}/role/${id}` };
+}
+
+/** Whether the signed-in user is in the project's Administrators role in person (not through a group). */
+export async function isProjectAdmin(call, projectKey) {
+  const { accountId, path } = await adminRole(call, projectKey);
   const role = await call('GET', path);
-  const member = role.actors.some((a) => a.actorUser?.accountId === me.accountId);
-  if (on && !member) await call('POST', path, { user: [me.accountId] });
-  if (!on && member) await call('DELETE', `${path}?user=${me.accountId}`);
+  return role.actors.some((a) => a.actorUser?.accountId === accountId);
+}
+
+/** Adds or removes the signed-in user, in person, in the project's Administrators role. */
+export async function setProjectAdmin(call, projectKey, on) {
+  const { accountId, path } = await adminRole(call, projectKey);
+  const member = await isProjectAdmin(call, projectKey);
+  if (on && !member) await call('POST', path, { user: [accountId] });
+  if (!on && member) await call('DELETE', `${path}?user=${accountId}`);
+}
+
+/** Whether the signed-in user may administer the project, by any route (role, group, scheme). */
+export async function canAdministerProject(call, projectKey) {
+  const perms = await call(
+    'GET',
+    `/rest/api/3/mypermissions?projectKey=${projectKey}&permissions=ADMINISTER_PROJECTS`,
+  );
+  return perms.permissions.ADMINISTER_PROJECTS.havePermission;
 }

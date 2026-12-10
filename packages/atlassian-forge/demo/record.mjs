@@ -9,7 +9,13 @@
 import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
-import { issuesNamed, jiraApi, setProjectAdmin } from './api.mjs';
+import {
+  canAdministerProject,
+  isProjectAdmin,
+  issuesNamed,
+  jiraApi,
+  setProjectAdmin,
+} from './api.mjs';
 import {
   AGENT_NAME,
   DEBUG_PORT,
@@ -27,6 +33,8 @@ const SCAN_TIMEOUT_MS = 180_000;
 const SCAN_POLL_MS = 3_000;
 const PAUSE_MS = 1_500;
 const SETTLE_MS = 5_000;
+const ROLE_SETTLE_MS = 20_000;
+const ROLE_POLL_MS = 1_000;
 const POLL_MS = 200;
 const SCROLL_PX = 400;
 const ATLASSIAN_COOKIE = /(^|\.)atlassian\.(net|com)$/;
@@ -100,6 +108,9 @@ async function turnOnScanning(page) {
   await turnOn(page, toggle);
   await turnOn(page, page.getByRole('radio', { name: 'Only the projects I choose' }));
   const main = page.getByRole('main');
+  // An earlier test may have narrowed these; the demo shows every kind and the default access (L4b).
+  for (const kind of await main.getByRole('checkbox').all()) await turnOn(page, kind);
+  await turnOn(page, page.getByRole('radio', { name: "Project admins of the issue's project" }));
   if (!(await main.getByText(`(${project()})`).isVisible())) {
     const projects = main.getByRole('combobox');
     await projects.click();
@@ -168,7 +179,7 @@ async function showOriginals(page) {
 }
 
 /** The same panel for a user without the project admin role: the app refuses the originals. The
- * role is taken away out of shot, through the signed-in Chrome, and given back by main(). */
+ * role is taken away out of shot, through the signed-in Chrome, and given back by perform(). */
 async function showRefusal(page, call) {
   await setProjectAdmin(call, project(), false);
   await page.reload();
@@ -203,13 +214,25 @@ async function askRovo(page, key) {
   await shot(page, 'highlight-3-rovo');
 }
 
-/** Clears earlier runs' issues, which would crowd the board, and makes sure the user is a project
- * admin. Returns the key of the seeded issue the board tour opens. */
+/** Clears earlier runs' issues, which would crowd the board, makes sure the refusal (L4b) can show
+ * and puts the user in the project's Administrators role. Returns the key of the seeded issue the
+ * board tour opens. */
 async function prepare(call) {
   const [seeded] = await issuesNamed(call, project(), SEEDED_ISSUE);
   if (!seeded) throw new Error(`no "${SEEDED_ISSUE}" in ${project()}: run seed.mjs first`);
   for (const key of await issuesNamed(call, project(), SUMMARY)) {
     await call('DELETE', `/rest/api/3/issue/${key}`);
+  }
+  await setProjectAdmin(call, project(), false);
+  // Jira's permission check sees a role change a few seconds late.
+  const deadline = Date.now() + ROLE_SETTLE_MS;
+  while (await canAdministerProject(call, project())) {
+    if (Date.now() > deadline) {
+      throw new Error(
+        `you administer ${project()} through a group too: the refusal (L4b) cannot show`,
+      );
+    }
+    await new Promise((done) => setTimeout(done, ROLE_POLL_MS));
   }
   await setProjectAdmin(call, project(), true);
   return seeded;
@@ -238,6 +261,15 @@ async function perform(page, call, seeded) {
     .click();
 }
 
+/** Runs `fn`; a failure goes into `errors`, so the cleanup after it still runs. */
+async function attempt(errors, fn) {
+  try {
+    await fn();
+  } catch (error) {
+    errors.push(error);
+  }
+}
+
 async function main() {
   await mkdir(outDir, { recursive: true });
   const size = shots ? SHOT : VIDEO;
@@ -245,9 +277,12 @@ async function main() {
   const signedIn = browser.contexts()[0];
   if (!signedIn) throw new Error('no signed-in Chrome: run login.mjs first');
   const api = await jiraApi(signedIn);
+  const errors = [];
+  let wasAdmin;
   let context;
   let page;
-  try {
+  await attempt(errors, async () => {
+    wasAdmin = await isProjectAdmin(api.call, project());
     const seeded = await prepare(api.call);
     // A context of its own can record video; it gets the signed-in profile's cookies. The video
     // starts with the page, so the marks count from there.
@@ -264,16 +299,32 @@ async function main() {
     await page.waitForTimeout(PAUSE_MS);
     t0 = Date.now();
     await perform(page, api.call, seeded);
-  } finally {
-    await setProjectAdmin(api.call, project(), true);
-    await api.close();
-    const video = page?.video();
-    await context?.close();
-    await browser.close(); // only disconnects: login.mjs's Chrome stays open
-    if (video) await rename(await video.path(), join(outDir, 'demo.webm'));
-    await writeFile(join(outDir, 'marks.json'), `${JSON.stringify(marks, null, 2)}\n`);
-    process.stdout.write(`${outDir}: ${marks.map((m) => m.id).join(', ')}\n`);
+  });
+  // The site ends as the recorder found it: the user in the Administrators role, or not.
+  if (wasAdmin !== undefined) {
+    await attempt(errors, async () => {
+      try {
+        await setProjectAdmin(api.call, project(), wasAdmin);
+      } catch (error) {
+        const fix = wasAdmin ? 'add yourself back to' : 'remove yourself from';
+        process.stderr.write(
+          `COULD NOT RESTORE YOUR ROLE: ${fix} ${project()} Administrators by hand.\n`,
+        );
+        throw error;
+      }
+    });
   }
+  await attempt(errors, () => api.close());
+  const video = page?.video();
+  await attempt(errors, async () => context?.close());
+  await attempt(errors, () => browser.close()); // only disconnects: login.mjs's Chrome stays open
+  if (video)
+    await attempt(errors, async () => rename(await video.path(), join(outDir, 'demo.webm')));
+  await writeFile(join(outDir, 'marks.json'), `${JSON.stringify(marks, null, 2)}\n`);
+  process.stdout.write(`${outDir}: ${marks.map((m) => m.id).join(', ')}\n`);
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1)
+    throw new AggregateError(errors, 'the recording failed, and so did its cleanup');
 }
 
 await main();

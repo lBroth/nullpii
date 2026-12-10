@@ -443,7 +443,13 @@ jobs:
         run: |
           npm ci --ignore-scripts
           node scripts/package.mjs "$RUNNER_TEMP/nano" out
-      - run: npm install --global --ignore-scripts @forge/cli@16.1.0
+      # The Forge CLI and every package under it come from deploy/package-lock.json, checked by
+      # integrity hash: this job holds the deploy token, so nothing in it resolves at run time.
+      - name: Install the locked Forge CLI
+        working-directory: packages/atlassian-forge/deploy
+        run: |
+          npm ci --ignore-scripts
+          echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
       - name: forge deploy --environment production
         working-directory: packages/atlassian-forge
         env:

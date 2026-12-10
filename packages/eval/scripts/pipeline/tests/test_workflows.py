@@ -290,7 +290,8 @@ def test_the_jira_app_is_deployed_with_the_built_model_after_the_owners_approval
     assert all(f"{name}: ${{{{ secrets.{name} }}}}" in job for name in FORGE_SECRETS)
     assert all(name not in t for n, t in jobs.items() if n != "forge-deploy" for name in FORGE_SECRETS)
     assert "name: nano-model" in job and 'node scripts/package.mjs "$RUNNER_TEMP/nano" out' in job
-    assert re.search(r"npm install --global --ignore-scripts @forge/cli@\d+\.\d+\.\d+\n", job)
+    assert "working-directory: packages/atlassian-forge/deploy" in job and "npm install" not in job
+    assert '"@forge/cli": "16.1.0"' in (views.ROOT / "packages/atlassian-forge/deploy/package.json").read_text()
     assert "npm ci --ignore-scripts" in job and "forge settings set usage-analytics false" in job
     assert "forge deploy --non-interactive --environment production" in job
 

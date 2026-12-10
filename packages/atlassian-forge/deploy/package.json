@@ -1,0 +1,9 @@
+{
+  "name": "nullpii-atlassian-forge-deploy",
+  "private": true,
+  "description": "The Forge CLI the release workflow deploys with, locked with every dependency.",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@forge/cli": "16.1.0"
+  }
+}

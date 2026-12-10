@@ -77,3 +77,9 @@ export async function canAdministerProject(call, projectKey) {
   );
   return perms.permissions.ADMINISTER_PROJECTS.havePermission;
 }
+
+/** Whether the signed-in user is a Jira admin, who can always put themselves back in a project role. */
+export async function isJiraAdmin(call) {
+  const perms = await call('GET', '/rest/api/3/mypermissions?permissions=ADMINISTER');
+  return perms.permissions.ADMINISTER.havePermission;
+}

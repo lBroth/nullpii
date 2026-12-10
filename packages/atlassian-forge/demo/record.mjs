@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { chromium } from 'playwright';
 import {
   canAdministerProject,
+  isJiraAdmin,
   isProjectAdmin,
   issuesNamed,
   jiraApi,
@@ -35,6 +36,9 @@ const PAUSE_MS = 1_500;
 const SETTLE_MS = 5_000;
 const ROLE_SETTLE_MS = 20_000;
 const ROLE_POLL_MS = 1_000;
+// The shell's exit codes for a run stopped by Ctrl+C and by kill.
+const EXIT_SIGINT = 130;
+const EXIT_SIGTERM = 143;
 const POLL_MS = 200;
 const SCROLL_PX = 400;
 const ATLASSIAN_COOKIE = /(^|\.)atlassian\.(net|com)$/;
@@ -119,6 +123,7 @@ async function turnOnScanning(page) {
   }
   await page.waitForTimeout(PAUSE_MS);
   await page.getByRole('button', { name: 'Save' }).click();
+  await page.getByText('Scanning is on.').waitFor({ timeout: SETTLE_MS });
   await page.waitForTimeout(PAUSE_MS * 2);
 }
 
@@ -223,6 +228,8 @@ async function prepare(call) {
   for (const key of await issuesNamed(call, project(), SUMMARY)) {
     await call('DELETE', `/rest/api/3/issue/${key}`);
   }
+  // Only a Jira admin can put themselves back in the role taken away below (and save the settings).
+  if (!(await isJiraAdmin(call))) throw new Error('the demo needs a Jira admin: sign in as one');
   await setProjectAdmin(call, project(), false);
   // Jira's permission check sees a role change a few seconds late.
   const deadline = Date.now() + ROLE_SETTLE_MS;
@@ -261,6 +268,19 @@ async function perform(page, call, seeded) {
     .click();
 }
 
+/** Puts the user's Administrators role back as it was before the run; says so loudly if it cannot. */
+async function restoreRole(call, wasAdmin) {
+  try {
+    await setProjectAdmin(call, project(), wasAdmin);
+  } catch (error) {
+    const fix = wasAdmin ? 'add yourself back to' : 'remove yourself from';
+    process.stderr.write(
+      `COULD NOT RESTORE YOUR ROLE: ${fix} ${project()} Administrators by hand.\n`,
+    );
+    throw error;
+  }
+}
+
 /** Runs `fn`; a failure goes into `errors`, so the cleanup after it still runs. */
 async function attempt(errors, fn) {
   try {
@@ -281,6 +301,13 @@ async function main() {
   let wasAdmin;
   let context;
   let page;
+  // Ctrl+C or a kill mid-run still puts the role back as it was.
+  const onSignal = async (signal) => {
+    if (wasAdmin !== undefined) await restoreRole(api.call, wasAdmin).catch(() => undefined);
+    process.exit(signal === 'SIGINT' ? EXIT_SIGINT : EXIT_SIGTERM);
+  };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
   await attempt(errors, async () => {
     wasAdmin = await isProjectAdmin(api.call, project());
     const seeded = await prepare(api.call);
@@ -301,19 +328,9 @@ async function main() {
     await perform(page, api.call, seeded);
   });
   // The site ends as the recorder found it: the user in the Administrators role, or not.
-  if (wasAdmin !== undefined) {
-    await attempt(errors, async () => {
-      try {
-        await setProjectAdmin(api.call, project(), wasAdmin);
-      } catch (error) {
-        const fix = wasAdmin ? 'add yourself back to' : 'remove yourself from';
-        process.stderr.write(
-          `COULD NOT RESTORE YOUR ROLE: ${fix} ${project()} Administrators by hand.\n`,
-        );
-        throw error;
-      }
-    });
-  }
+  if (wasAdmin !== undefined) await attempt(errors, () => restoreRole(api.call, wasAdmin));
+  process.removeListener('SIGINT', onSignal);
+  process.removeListener('SIGTERM', onSignal);
   await attempt(errors, () => api.close());
   const video = page?.video();
   await attempt(errors, async () => context?.close());
